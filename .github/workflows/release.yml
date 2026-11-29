@@ -187,6 +187,16 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 用于发现并同步局域网内的待办设备" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _floatingtodo._tcp" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest dict" "$PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool true" "$PLIST" 2>/dev/null || \
+              /usr/libexec/PlistBuddy -c "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Delete :UIApplicationSceneManifest:UISceneConfigurations" "$PLIST" 2>/dev/null || true
+          fi
+          WIDGET_PLIST="src-tauri/gen/apple/TodoWidget/Info.plist"
+          if [ -f "$WIDGET_PLIST" ]; then
+            /usr/libexec/PlistBuddy -c "Add :NSExtension dict" "$WIDGET_PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :NSExtension:NSExtensionPointIdentifier string com.apple.widgetkit-extension" "$WIDGET_PLIST" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Add :NSExtension:NSExtensionAttributes dict" "$WIDGET_PLIST" 2>/dev/null || true
           fi
 
       - name: Build unsigned iOS IPA

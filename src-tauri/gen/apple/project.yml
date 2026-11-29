@@ -49,6 +49,8 @@ targets:
           - CFBundleURLName: com.gaopengfei.floating-todo
             CFBundleURLSchemes:
               - floatingtodo
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
@@ -120,6 +122,7 @@ targets:
         CFBundleShortVersionString: 0.4.2
         CFBundleVersion: "0.4.2"
         NSExtension:
+          NSExtensionAttributes: {}
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
       path: TodoWidget/TodoWidget.entitlements

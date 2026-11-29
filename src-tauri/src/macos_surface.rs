@@ -16,8 +16,8 @@
 use objc2::{
     msg_send,
     rc::{Allocated, Retained},
-    runtime::AnyClass,
-    ClassType,
+    runtime::{AnyClass, AnyObject},
+    sel, ClassType,
 };
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
@@ -161,7 +161,16 @@ unsafe fn apply_on_main_thread(
     };
 
     effect_view.setFrame(frame);
-    let () = msg_send![&*effect_view, setCornerRadius: corner];
+    let responds_corner: bool = msg_send![&*effect_view, respondsToSelector: sel!(setCornerRadius:)];
+    if responds_corner {
+        let () = msg_send![&*effect_view, setCornerRadius: corner];
+    } else {
+        let layer: *mut AnyObject = msg_send![&*effect_view, layer];
+        if !layer.is_null() {
+            let () = msg_send![layer, setCornerRadius: corner];
+            let () = msg_send![layer, setMasksToBounds: true];
+        }
+    }
     effect_view.setAlphaValue(clamped_opacity.clamp(0.15, 1.0));
     ns_window.invalidateShadow();
 
