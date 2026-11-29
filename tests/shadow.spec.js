@@ -118,3 +118,43 @@ test('rounded surface and overlays fit the transparent gutter in glass/flat ligh
   expect(await page.getByRole('dialog').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: `${output}/compact-manager.png`, omitBackground: true });
 });
+
+test('opacity slider syncs native liquid glass surface and updates backdrop alpha', async ({ page }) => {
+  const rawDoc = JSON.stringify(buildDoc({ surfaceStyle: 'glass', opacity: 0.78 }));
+  await page.addInitScript(({ key, rawDoc }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, rawDoc);
+    window.__surfaceCalls = [];
+    window.__TAURI_INTERNALS__ = {};
+    window.__TAURI__ = {
+      core: {
+        invoke: async (cmd, args) => {
+          if (cmd === 'set_window_surface') {
+            window.__surfaceCalls.push(args);
+            return args.vibrancy ? 'liquid' : 'off';
+          }
+          if (cmd === 'storage_load') return localStorage.getItem(key);
+          if (cmd === 'storage_save') { localStorage.setItem(key, args.json); return true; }
+          if (cmd === 'take_pending_deep_links') return [];
+        },
+      },
+    };
+  }, { key: CACHE_KEY, rawDoc });
+  await page.goto('/');
+  await expect(page.locator('.row')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-native-glass', 'liquid');
+
+  const initialBg = await page.locator('.panel').evaluate(el => getComputedStyle(el, '::before').backgroundImage);
+  await settings(page);
+  await page.locator('#op-range').fill('0.25');
+  await page.locator('#op-range').dispatchEvent('input');
+  await closeSettings(page);
+
+  await expect.poll(() => page.evaluate(() => window.__surfaceCalls.at(-1)?.opacity)).toBeCloseTo(0.25, 2);
+  const lowBg = await page.locator('.panel').evaluate(el => getComputedStyle(el, '::before').backgroundImage);
+  expect(lowBg).not.toBe(initialBg);
+
+  await settings(page);
+  await page.locator('button[data-surface="flat"]').click();
+  await closeSettings(page);
+  await expect(page.locator('html')).toHaveAttribute('data-native-glass', 'off');
+});

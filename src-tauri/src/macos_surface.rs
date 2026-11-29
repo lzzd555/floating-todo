@@ -1,19 +1,33 @@
-//! macOS native frosted glass (NSVisualEffectView) surface management.
+//! macOS native glass surface management:
+//! - macOS 26+ (Tahoe and newer): native Liquid Glass (`NSGlassEffectView`),
+//!   loaded dynamically via the Objective-C runtime so builds remain compatible
+//!   with older macOS SDKs and deployment targets.
+//! - macOS < 26: native frosted glass (`NSVisualEffectView`) fallback.
 //!
 //! Unlike `tauri::Window::set_effects`, this module:
-//! 1. Properly removes all `NSVisualEffectView` subviews when disabling vibrancy
+//! 1. Properly removes all glass/vibrancy subviews when disabling glass
 //!    (preventing stale frosted borders in flat mode or multi-card floating modes).
-//! 2. Insets the `NSVisualEffectView` frame by `inset` pt so the blur aligns
-//!    pixel-for-pixel with `.panel` (24px radius) and `.mini-bar` (22px radius)
+//! 2. Insets the native glass view frame by `inset` pt so the effect aligns
+//!    pixel-for-pixel with `.panel` (24px radius) and `.mini-bar` (18px radius)
 //!    while leaving the 12px shadow/resize gutter completely transparent.
+//! 3. Syncs opacity in-place on the native view so the opacity slider smoothly
+//!    controls real translucency without recreating views or flickering.
 
-use objc2::{msg_send, ClassType};
+use objc2::{
+    msg_send,
+    rc::{Allocated, Retained},
+    runtime::AnyClass,
+    ClassType,
+};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSColor, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
     NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowOrderingMode,
 };
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use tauri::{Theme, WebviewWindow};
+
+const GLASS_STYLE_REGULAR: isize = 0;
+const GLASS_STYLE_CLEAR: isize = 1;
 
 pub fn apply_surface(
     window: &WebviewWindow,
@@ -21,7 +35,8 @@ pub fn apply_surface(
     theme: &str,
     radius: f64,
     inset: f64,
-) -> Result<bool, String> {
+    opacity: f64,
+) -> Result<String, String> {
     let target_theme = match theme {
         "light" => Some(Theme::Light),
         "dark" => Some(Theme::Dark),
@@ -31,10 +46,10 @@ pub fn apply_surface(
     let _ = window.set_shadow(false);
 
     let win = window.clone();
-    let (tx, rx) = std::sync::mpsc::channel::<Result<bool, String>>();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
     window
         .run_on_main_thread(move || {
-            let result = unsafe { apply_on_main_thread(&win, vibrancy, radius, inset) };
+            let result = unsafe { apply_on_main_thread(&win, vibrancy, radius, inset, opacity) };
             let _ = tx.send(result);
         })
         .map_err(|error| error.to_string())?;
@@ -43,12 +58,17 @@ pub fn apply_surface(
         .map_err(|_| "macos surface update channel closed".to_string())?
 }
 
+unsafe fn glass_effect_class() -> Option<&'static AnyClass> {
+    AnyClass::get(c"NSGlassEffectView")
+}
+
 unsafe fn apply_on_main_thread(
     window: &WebviewWindow,
     vibrancy: bool,
     radius: f64,
     inset: f64,
-) -> Result<bool, String> {
+    opacity: f64,
+) -> Result<String, String> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| "apply_surface must run on macOS main thread".to_string())?;
     let raw_ns_window = window.ns_window().map_err(|error| error.to_string())?;
@@ -57,25 +77,18 @@ unsafe fn apply_on_main_thread(
     }
     let ns_window: &NSWindow = &*(raw_ns_window as *const NSWindow);
     let Some(content_view) = ns_window.contentView() else {
-        return Ok(false);
+        return Ok("off".to_string());
     };
-
-    // Always clear every existing NSVisualEffectView so disabling vibrancy or
-    // switching modes never leaves stale frosted borders behind.
-    let subviews = content_view.subviews();
-    for i in (0..subviews.count()).rev() {
-        let subview = subviews.objectAtIndex(i);
-        if subview.isKindOfClass(NSVisualEffectView::class()) {
-            subview.removeFromSuperview();
-        }
-    }
 
     ns_window.setOpaque(false);
     ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
 
+    let glass_cls = glass_effect_class();
+
     if !vibrancy {
+        remove_surface_views(&content_view, glass_cls);
         ns_window.invalidateShadow();
-        return Ok(false);
+        return Ok("off".to_string());
     }
 
     let bounds = content_view.bounds();
@@ -86,20 +99,107 @@ unsafe fn apply_on_main_thread(
         NSPoint::new(bounds.origin.x + pad, bounds.origin.y + pad),
         NSSize::new(width, height),
     );
-
-    let effect_view = NSVisualEffectView::initWithFrame(mtm.alloc(), frame);
-    effect_view.setMaterial(NSVisualEffectMaterial::HUDWindow);
-    effect_view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-    effect_view.setState(NSVisualEffectState::Active);
-    effect_view.setAutoresizingMask(
-        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
-    );
-    effect_view.setWantsLayer(true);
     let corner = radius.max(0.0);
-    let () = msg_send![&*effect_view, setCornerRadius: corner];
+    let clamped_opacity = opacity.clamp(0.0, 1.0);
 
-    content_view.addSubview_positioned_relativeTo(&effect_view, NSWindowOrderingMode::Below, None);
+    if let Some(cls) = glass_cls {
+        // Remove any legacy NSVisualEffectView subviews and reuse an existing NSGlassEffectView if present.
+        let existing = find_and_prune_surface_views(&content_view, cls, Some(NSVisualEffectView::class()));
+        let glass_view: Retained<NSView> = match existing {
+            Some(view) => view,
+            None => {
+                let alloc: Allocated<NSView> = msg_send![cls, alloc];
+                let view: Retained<NSView> = msg_send![alloc, initWithFrame: frame];
+                view.setAutoresizingMask(
+                    NSAutoresizingMaskOptions::ViewWidthSizable
+                        | NSAutoresizingMaskOptions::ViewHeightSizable,
+                );
+                content_view.addSubview_positioned_relativeTo(
+                    &view,
+                    NSWindowOrderingMode::Below,
+                    None,
+                );
+                view
+            }
+        };
+
+        glass_view.setFrame(frame);
+        let style = if clamped_opacity < 0.55 {
+            GLASS_STYLE_CLEAR
+        } else {
+            GLASS_STYLE_REGULAR
+        };
+        let () = msg_send![&*glass_view, setCornerRadius: corner];
+        let () = msg_send![&*glass_view, setStyle: style];
+        let () = msg_send![&*glass_view, setTintColor: std::ptr::null::<NSColor>()];
+        glass_view.setAlphaValue((clamped_opacity * 1.05).clamp(0.2, 1.0));
+        ns_window.invalidateShadow();
+        return Ok("liquid".to_string());
+    }
+
+    // macOS < 26 fallback: NSVisualEffectView
+    let existing = find_and_prune_surface_views(&content_view, NSVisualEffectView::class(), None);
+    let effect_view: Retained<NSVisualEffectView> = match existing {
+        Some(view) => Retained::cast_unchecked::<NSVisualEffectView>(view),
+        None => {
+            let view = NSVisualEffectView::initWithFrame(mtm.alloc(), frame);
+            view.setMaterial(NSVisualEffectMaterial::HUDWindow);
+            view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            view.setState(NSVisualEffectState::Active);
+            view.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            view.setWantsLayer(true);
+            content_view.addSubview_positioned_relativeTo(
+                &view,
+                NSWindowOrderingMode::Below,
+                None,
+            );
+            view
+        }
+    };
+
+    effect_view.setFrame(frame);
+    let () = msg_send![&*effect_view, setCornerRadius: corner];
+    effect_view.setAlphaValue(clamped_opacity.clamp(0.15, 1.0));
     ns_window.invalidateShadow();
 
-    Ok(true)
+    Ok("vibrancy".to_string())
+}
+
+unsafe fn remove_surface_views(content_view: &NSView, glass_cls: Option<&AnyClass>) {
+    let subviews = content_view.subviews();
+    for i in (0..subviews.count()).rev() {
+        let subview = subviews.objectAtIndex(i);
+        let is_visual_effect = subview.isKindOfClass(NSVisualEffectView::class());
+        let is_glass = glass_cls.is_some_and(|cls| subview.isKindOfClass(cls));
+        if is_visual_effect || is_glass {
+            subview.removeFromSuperview();
+        }
+    }
+}
+
+/// Finds one existing subview of `keep_class` to reuse in-place, removing any
+/// duplicates of `keep_class` and any subviews of `remove_other_class`.
+unsafe fn find_and_prune_surface_views(
+    content_view: &NSView,
+    keep_class: &AnyClass,
+    remove_other_class: Option<&AnyClass>,
+) -> Option<Retained<NSView>> {
+    let subviews = content_view.subviews();
+    let mut kept: Option<Retained<NSView>> = None;
+    for i in (0..subviews.count()).rev() {
+        let subview = subviews.objectAtIndex(i);
+        if subview.isKindOfClass(keep_class) {
+            if kept.is_none() {
+                kept = Some(subview);
+            } else {
+                subview.removeFromSuperview();
+            }
+        } else if remove_other_class.is_some_and(|cls| subview.isKindOfClass(cls)) {
+            subview.removeFromSuperview();
+        }
+    }
+    kept
 }

@@ -13,7 +13,6 @@
 		2DDA1FF9212E71BCE335C4EB /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 128BADDB952056E43B02B7A6 /* Metal.framework */; };
 		2F1E95A1FE6F70D31C6C9B5F /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F61D648F7B4396E22C41A987 /* UIKit.framework */; };
 		476A465564E9D24879B3FC94 /* TodoWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = ECC2710141804AB895D0BAAD /* TodoWidgetExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-		4E22883B5FACBEEDC8C6988C /* libapp.a in Resources */ = {isa = PBXBuildFile; fileRef = 6FF5095BCF4ECAB46724477E /* libapp.a */; };
 		590BE9CC66D5FFDFE2299795 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5A92C0334A5F00C83716EF49 /* libapp.a */; };
 		591E8ED05393721ACD405090 /* IosBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA7314EE6AFF0684069A4BB /* IosBridge.swift */; };
 		6FBE61C87DA63B4E70EA9B5A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 76544AE8F26F8B723940FCDF /* CoreGraphics.framework */; };
@@ -349,7 +348,6 @@
 				EB16851914B27B6C35AE562E /* Assets.xcassets in Resources */,
 				C7236BBBAFCE188F202D2BC8 /* LaunchScreen.storyboard in Resources */,
 				10827D7120EBAC7363E33F76 /* assets in Resources */,
-				4E22883B5FACBEEDC8C6988C /* libapp.a in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -605,9 +603,16 @@
 				);
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-u,_floating_todo_ios_app_group_dir",
+					"-Wl,-u,_floating_todo_ios_free_string",
+					"-Wl,-u,_floating_todo_ios_reload_widgets",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gaopengfei.floating-todo;
 				PRODUCT_NAME = "floating todo";
 				SDKROOT = iphoneos;
+				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;
@@ -637,9 +642,16 @@
 				);
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-u,_floating_todo_ios_app_group_dir",
+					"-Wl,-u,_floating_todo_ios_free_string",
+					"-Wl,-u,_floating_todo_ios_reload_widgets",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.gaopengfei.floating-todo;
 				PRODUCT_NAME = "floating todo";
 				SDKROOT = iphoneos;
+				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VALID_ARCHS = arm64;

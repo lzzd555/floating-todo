@@ -182,8 +182,8 @@ jobs:
       - name: Initialize iOS project
         run: |
           npm run tauri -- ios init --ci
-          PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | head -n 1)
-          if [ -n "$PLIST" ]; then
+          PLIST="src-tauri/gen/apple/floating-todo_iOS/Info.plist"
+          if [ -f "$PLIST" ]; then
             /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 用于发现并同步局域网内的待办设备" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST" 2>/dev/null || true
             /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _floatingtodo._tcp" "$PLIST" 2>/dev/null || true

@@ -121,11 +121,11 @@ test('recent preview stacks compact cards and completes tasks in place', async (
   await page.locator('.mini-peek').click(); await mode(page, 'stack');
   await expect(page.locator('.mini-task strong')).toHaveText(['待办 1', '待办 2', '准备评审']);
   await expect(page.locator('.mini-task[aria-hidden="true"]')).toHaveCount(2);
-  await expect.poll(() => page.viewportSize().height).toBe(140);
+  await expect.poll(() => page.viewportSize().height).toBe(130);
   await page.screenshot({ path: testInfo.outputPath('stack.png'), omitBackground: true });
   await page.locator('.mini-task-body').first().click(); await mode(page, 'tasks');
   await expect(page.locator('.mini-task[aria-hidden]')).toHaveCount(0);
-  await expect.poll(() => page.viewportSize().height).toBe(234);
+  await expect.poll(() => page.viewportSize().height).toBe(224);
   await page.screenshot({ path: testInfo.outputPath('expanded.png'), omitBackground: true });
   await page.locator('.mini-task-body').last().click(); await mode(page, 'tasks');
   await page.locator('.mini-complete').last().click(); await mode(page, 'tasks');
@@ -170,7 +170,7 @@ test('mini cards share panel materials and compact controls across themes and op
     expect(styles.width).toBe(256); expect(styles.height).toBe(48);
     expect(styles.background).toBe(styles.panelBackground);
     expect(styles.blur).toBe(styles.panelBlur);
-    expect(styles.buttons).toEqual(['32px', '32px', '50%', '50%']);
+    expect(styles.buttons).toEqual(['26px', '26px', '50%', '50%']);
     await page.screenshot({ path: testInfo.outputPath(`stack-${theme}-${opacity}.png`), omitBackground: true });
   }
 });
@@ -194,13 +194,13 @@ for (const right of [false, true]) for (const bottom of [false, true]) {
       expect(frame.y + bar.y).toBe(origin.y + 12);
       if (trigger === '.mini-peek') { await page.locator(trigger).click(); await mode(page, 'tasks'); }
       await page.keyboard.press('Escape'); await mode(page, 'mini');
-      await expect.poll(() => page.viewportSize().width).toBe(188);
+      await expect.poll(() => page.viewportSize().width).toBe(160);
       expect(await page.evaluate(() => ({ x: __native.x, y: __native.y }))).toEqual(origin);
     }
   });
 }
 
-async function collapse(page) { await page.locator('[data-act="collapse"]').click(); await mode(page, 'mini'); await expect.poll(() => page.viewportSize().width).toBe(188); }
+async function collapse(page) { await page.locator('[data-act="collapse"]').click(); await mode(page, 'mini'); await expect.poll(() => page.viewportSize().width).toBe(160); }
 
 test('native bar dimensions, right anchor and full geometry round-trip retain day and draft', async ({ page }) => {
   await boot(page, { width: 400, height: 650, scale: 1.5, selectedDay: 'tomorrow' });
@@ -313,12 +313,12 @@ test('mini and quick layouts fit the window in both themes', async ({ page }, te
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await page.screenshot({ path: testInfo.outputPath(`mini-${theme}.png`), omitBackground: true });
     const bar = await page.locator('.mini-bar').boundingBox();
-    expect(bar.width).toBe(164); expect(bar.height).toBe(44); expect(bar.x).toBe(12);
+    expect(bar.width).toBe(136); expect(bar.height).toBe(36); expect(bar.x).toBe(12);
     await page.locator('.mini-add').click();
-    await expect.poll(() => page.viewportSize()).toEqual({ width: 340, height: 252 });
+    await expect.poll(() => page.viewportSize()).toEqual({ width: 340, height: 242 });
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     const editor = await page.locator('.quick-capture').boundingBox();
-    expect(editor.y + editor.height).toBeLessThanOrEqual(240);
+    expect(editor.y + editor.height).toBeLessThanOrEqual(230);
     await page.screenshot({ path: testInfo.outputPath(`quick-${theme}.png`), omitBackground: true });
     await page.locator('[data-act="quick-close"]').click(); await mode(page, 'mini');
   }

@@ -48,14 +48,14 @@ try {
   const original = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   const count = Number(await page.locator('[data-act="collapse"]').textContent());
   await page.locator('[data-act="collapse"]').click();
-  await page.waitForFunction(() => document.documentElement.dataset.windowMode === 'mini' && innerWidth === 188 && innerHeight === 68);
+  await page.waitForFunction(() => document.documentElement.dataset.windowMode === 'mini' && innerWidth === 160 && innerHeight === 60);
   await page.screenshot({ path: join(output, 'mini.png'), omitBackground: true });
   await page.locator('.mini-add').click();
-  await page.waitForFunction(() => document.documentElement.dataset.windowMode === 'quick' && innerWidth === 340 && innerHeight === 252);
+  await page.waitForFunction(() => document.documentElement.dataset.windowMode === 'quick' && innerWidth === 340 && innerHeight === 242);
   await page.locator('#quick-input').fill('验证原生悬浮栏');
   await page.screenshot({ path: join(output, 'capture.png'), omitBackground: true });
   await page.locator('#quick-input').press('Enter');
-  await page.waitForFunction(() => document.documentElement.dataset.windowMode === 'mini' && innerWidth === 188);
+  await page.waitForFunction(() => document.documentElement.dataset.windowMode === 'mini' && innerWidth === 160);
   assert.equal(Number(await page.locator('.mini-count strong').textContent()), count + 1);
   await page.locator('.mini-count').click();
   await page.waitForFunction(size => document.documentElement.dataset.windowMode === 'panel' && innerWidth === size.width && innerHeight === size.height, original);

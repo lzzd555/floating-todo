@@ -2,10 +2,27 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter,
 };
-use tauri::{AppHandle, Manager};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
+
+#[derive(Default)]
+struct PendingDeepLinksState {
+    ready: bool,
+    urls: Vec<String>,
+}
+
+#[derive(Default)]
+struct PendingDeepLinks(Mutex<PendingDeepLinksState>);
+
+/// 前端初始化完成后拉取冷启动期间收到的 Deep Link，并标记前端已就绪。
+#[tauri::command]
+fn take_pending_deep_links(state: tauri::State<'_, PendingDeepLinks>) -> Vec<String> {
+    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    guard.ready = true;
+    std::mem::take(&mut guard.urls)
+}
 mod credential_store;
 mod lan;
 mod sync_storage;
@@ -139,7 +156,7 @@ fn set_window_screen_position(window: tauri::WebviewWindow, x: i32, y: i32) -> R
     }
 }
 
-/// 在 macOS 上切换原生毛玻璃材质（NSVisualEffectView）与精准内边距裁剪；其他平台为空操作。
+/// 在 macOS 上切换原生液态玻璃（NSGlassEffectView）/ 毛玻璃（NSVisualEffectView）与精准内边距裁剪；其他平台为空操作。
 #[tauri::command]
 fn set_window_surface(
     window: tauri::WebviewWindow,
@@ -147,16 +164,24 @@ fn set_window_surface(
     theme: String,
     radius: f64,
     inset: f64,
-) -> Result<bool, String> {
+    opacity: Option<f64>,
+) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
-        macos_surface::apply_surface(&window, vibrancy, &theme, radius, inset)
+        macos_surface::apply_surface(
+            &window,
+            vibrancy,
+            &theme,
+            radius,
+            inset,
+            opacity.unwrap_or(0.78),
+        )
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, vibrancy, theme, radius, inset);
-        Ok(false)
+        let _ = (window, vibrancy, theme, radius, inset, opacity);
+        Ok("off".to_string())
     }
 }
 
@@ -166,6 +191,7 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .manage(lan::LanState::default())
         .manage(updates::UpdateState::default())
+        .manage(PendingDeepLinks::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init());
@@ -197,7 +223,8 @@ pub fn run() {
             import_data,
             set_desktop_mode,
             set_window_screen_position,
-            set_window_surface
+            set_window_surface,
+            take_pending_deep_links
         ])
         .setup(|app| {
             #[cfg(not(desktop))]
@@ -282,6 +309,29 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let tauri::RunEvent::Opened { urls } = event {
+                let raw_urls: Vec<String> = urls.into_iter().map(|u| u.to_string()).collect();
+                if !raw_urls.is_empty() {
+                    let state = app_handle.state::<PendingDeepLinks>();
+                    let ready = {
+                        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard.ready {
+                            true
+                        } else {
+                            guard.urls.extend(raw_urls.iter().cloned());
+                            false
+                        }
+                    };
+                    if ready {
+                        let _ = app_handle.emit("deep-link", raw_urls);
+                    }
+                }
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            let _ = (app_handle, event);
+        });
 }

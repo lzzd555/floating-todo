@@ -337,22 +337,28 @@ function syncNativeSurface(surface) {
     root.dataset.nativeGlass = "off";
     return;
   }
-  // Wait for window bounds to settle during mode transitions before sizing NSVisualEffectView.
+  // Wait for window bounds to settle during mode transitions before sizing the native glass view.
   if (windowUI.transitioning) return;
   const mode = windowUI.mode;
   const supportsNativeGlass = mode === "panel" || mode === "mini";
   const vibrancy = surface === "glass" && supportsNativeGlass;
-  const radius = mode === "mini" ? 22 : 24;
+  const radius = mode === "mini" ? 18 : 24;
   const inset = 12;
   const theme = state.settings.appearance || "system";
-  const key = `${vibrancy}|${theme}|${mode}|${radius}|${inset}`;
+  const opacity = isMobile ? 1 : Number(state.settings.opacity ?? 0.78);
+  const key = `${vibrancy}|${theme}|${mode}|${radius}|${inset}|${opacity.toFixed(2)}`;
   if (lastNativeSurfaceKey === key) return;
   lastNativeSurfaceKey = key;
   TAURI.core
-    .invoke("set_window_surface", { vibrancy, theme, radius, inset })
+    .invoke("set_window_surface", { vibrancy, theme, radius, inset, opacity })
     .then((applied) => {
       if (lastNativeSurfaceKey === key) {
-        root.dataset.nativeGlass = applied ? "on" : "off";
+        root.dataset.nativeGlass =
+          applied === "liquid" || applied === "vibrancy"
+            ? applied
+            : applied === true
+              ? "vibrancy"
+              : "off";
       }
     })
     .catch(() => {
@@ -1456,6 +1462,9 @@ TAURI?.event?.listen?.("deep-link", (event) => {
   if (typeof payload === "string") handleDeepLink(payload);
   else if (Array.isArray(payload)) payload.forEach(handleDeepLink);
 });
+TAURI?.core?.invoke?.("take_pending_deep_links")?.then((urls) => {
+  if (Array.isArray(urls)) urls.forEach(handleDeepLink);
+}).catch(() => {});
 window.addEventListener("floatingtodo-deep-link", (e) => handleDeepLink(e.detail));
 
 // 移动端禁用双指缩放并适配软键盘弹出（仅顶起主输入框，保持其余界面不动）

@@ -31,6 +31,7 @@ targets:
       - path: Sources
       - path: Assets.xcassets
       - path: Externals
+        buildPhase: none
       - path: floating-todo_iOS
       - path: assets
         buildPhase: resources
@@ -39,8 +40,9 @@ targets:
     info:
       path: floating-todo_iOS/Info.plist
       properties:
+        CFBundleDisplayName: 悬浮待办
         LSRequiresIPhoneOS: true
-        NSLocalNetworkUsageDescription: 用于发现并同步同一局域网下的桌面端待办数据。
+        NSLocalNetworkUsageDescription: 发现并同步你配对的悬浮待办设备。
         NSBonjourServices:
           - _floatingtodo._tcp
         CFBundleURLTypes:
@@ -76,6 +78,12 @@ targets:
         LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
         ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+        STRIP_STYLE: non-global
+        OTHER_LDFLAGS:
+          - $(inherited)
+          - -Wl,-u,_floating_todo_ios_app_group_dir
+          - -Wl,-u,_floating_todo_ios_free_string
+          - -Wl,-u,_floating_todo_ios_reload_widgets
       groups: [app]
     dependencies:
       - target: TodoWidgetExtension
@@ -107,6 +115,12 @@ targets:
       - path: TodoWidget
     info:
       path: TodoWidget/Info.plist
+      properties:
+        CFBundleDisplayName: $(PRODUCT_NAME)
+        CFBundleShortVersionString: 0.4.2
+        CFBundleVersion: "0.4.2"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
       path: TodoWidget/TodoWidget.entitlements
     settings:

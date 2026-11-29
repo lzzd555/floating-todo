@@ -297,16 +297,32 @@ html[data-surface="flat"][data-theme="dark"] {
   }
 }
 
-/* ---------- macOS 原生毛玻璃（NSVisualEffectView 按 12px 精准内缩对齐面板与悬浮栏） ---------- */
-html[data-surface="glass"][data-native-glass="on"][data-window-mode="panel"] .panel::before,
-html[data-surface="glass"][data-native-glass="on"][data-window-mode="mini"] .mini-bar::before {
+/* ---------- macOS 原生液态玻璃（NSGlassEffectView）与毛玻璃（NSVisualEffectView） ---------- */
+html[data-surface="glass"][data-native-glass="vibrancy"][data-window-mode="panel"] .panel::before,
+html[data-surface="glass"][data-native-glass="vibrancy"][data-window-mode="mini"] .mini-bar::before {
   background: linear-gradient(
     165deg,
-    rgba(var(--panel-top), calc(var(--opacity) * 0.54)),
-    rgba(var(--panel-bottom), calc(var(--opacity) * 0.42))
+    rgba(var(--panel-top), calc(var(--opacity) * var(--opacity) * 0.62)),
+    rgba(var(--panel-bottom), calc(var(--opacity) * var(--opacity) * 0.5))
   );
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+html[data-surface="glass"][data-native-glass="liquid"][data-window-mode="panel"] .panel::before,
+html[data-surface="glass"][data-native-glass="liquid"][data-window-mode="mini"] .mini-bar::before {
+  background: linear-gradient(
+    165deg,
+    rgba(var(--panel-top), calc(var(--opacity) * var(--opacity) * 0.52)),
+    rgba(var(--panel-bottom), calc(var(--opacity) * var(--opacity) * 0.36))
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-surface="glass"][data-native-glass="liquid"][data-window-mode="panel"] .panel,
+html[data-surface="glass"][data-native-glass="liquid"][data-window-mode="mini"] .mini-bar {
+  border-color: rgba(var(--border), calc(var(--border-alpha) * 0.55));
 }
 
 /* ---------- 基础重置 ---------- */
@@ -472,7 +488,7 @@ html[data-floating="true"] .panel::before {
 
 html[data-floating="true"] #app {
   padding: 0;
-  gap: 10px;
+  gap: 8px;
   align-items: flex-end;
 }
 
@@ -533,19 +549,20 @@ html[data-surface="flat"][data-shadow="off"] .mini-empty {
 }
 
 .mini-bar {
-  --surface-radius: 22px;
-  width: 164px;
-  height: 44px;
-  min-height: 44px;
+  --surface-radius: 18px;
+  width: 136px;
+  height: 36px;
+  min-height: 36px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  padding: 5px 6px;
+  gap: 1px;
+  padding: 3px 4px;
   border-radius: var(--surface-radius);
 }
 
 .mini-grip {
-  width: 18px;
+  width: 14px;
   flex-shrink: 0;
   color: var(--text-secondary);
   opacity: 0.6;
@@ -555,16 +572,22 @@ html[data-surface="flat"][data-shadow="off"] .mini-empty {
   justify-content: center;
 }
 
+.mini-grip svg {
+  width: 10px;
+  height: 14px;
+}
+
 .mini-count {
   flex: 1;
   min-width: 0;
-  height: 32px;
+  height: 28px;
+  padding: 0 2px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 4px;
   border-radius: var(--radius-pill);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.01em;
   transition: background 0.14s ease;
@@ -572,7 +595,7 @@ html[data-surface="flat"][data-shadow="off"] .mini-empty {
 
 .mini-count strong {
   color: var(--accent);
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -583,22 +606,32 @@ html[data-surface="flat"][data-shadow="off"] .mini-empty {
 
 .mini-divider {
   width: 0.5px;
-  height: 16px;
-  margin: 0 4px;
+  height: 14px;
+  margin: 0 2px;
   background: currentColor;
   opacity: 0.16;
 }
 
 .mini-add,
 .mini-peek {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   flex-shrink: 0;
   display: grid;
   place-items: center;
   border-radius: 50%;
   color: var(--text-secondary);
   transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.mini-add svg {
+  width: 13px;
+  height: 13px;
+}
+
+.mini-peek svg {
+  width: 11px;
+  height: 11px;
 }
 
 .mini-bar button:hover,

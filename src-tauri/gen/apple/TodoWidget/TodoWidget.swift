@@ -63,9 +63,20 @@ struct TodoWidgetProvider: TimelineProvider {
     }
 }
 
+@available(iOS 16.0, *)
+private struct TodoWidgetAdaptiveEntryView: View {
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    let entry: TodoWidgetEntry
+
+    var body: some View {
+        TodoWidgetEntryView(entry: entry, isGlassOrAccented: renderingMode != .fullColor)
+    }
+}
+
 struct TodoWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: TodoWidgetEntry
+    var isGlassOrAccented: Bool = false
 
     private var quickCaptureURL: URL {
         URL(string: "floatingtodo://quick-capture")!
@@ -85,28 +96,21 @@ struct TodoWidgetEntryView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("今日待办")
                         .font(.system(size: family == .systemSmall ? 14 : 15, weight: .bold))
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                     Text(snap.completedCount > 0 ? "\(snap.incompleteCount) 待办 · \(snap.completedCount) 已完成" : "\(snap.incompleteCount) 件待办")
                         .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Link(destination: quickCaptureURL) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color.accentColor)
-                        .clipShape(Circle())
-                }
+                quickAddButton
             }
 
             if tasks.isEmpty {
                 Spacer(minLength: 4)
                 Text("今天没有待办")
                     .font(.system(size: 12))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
             } else {
                 VStack(alignment: .leading, spacing: 5) {
@@ -120,7 +124,7 @@ struct TodoWidgetEntryView: View {
                 Divider().padding(.vertical, 2)
                 Text("每日打卡")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(snap.dailyTasks.prefix(3))) { habit in
                         dailyRow(habit: habit)
@@ -135,19 +139,68 @@ struct TodoWidgetEntryView: View {
     }
 
     @ViewBuilder
+    private var quickAddButton: some View {
+        Link(destination: quickCaptureURL) {
+            quickAddLabel
+        }
+        .accessibilityLabel("快速新建待办")
+    }
+
+    @ViewBuilder
+    private var quickAddLabel: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Image(systemName: "plus")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(isGlassOrAccented ? AnyShapeStyle(.primary) : AnyShapeStyle(Color.accentColor))
+                .frame(width: 26, height: 26)
+                .glassEffect(
+                    isGlassOrAccented
+                        ? .regular.interactive()
+                        : .regular.tint(Color.accentColor.opacity(0.18)).interactive(),
+                    in: .circle
+                )
+                .widgetAccentable()
+        } else {
+            legacyQuickAddLabel
+        }
+        #else
+        legacyQuickAddLabel
+        #endif
+    }
+
+    @ViewBuilder
+    private var legacyQuickAddLabel: some View {
+        if isGlassOrAccented {
+            Image(systemName: "plus")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.primary)
+                .frame(width: 26, height: 26)
+                .background(.primary.opacity(0.16), in: Circle())
+                .widgetAccentableIfAvailable()
+        } else {
+            Image(systemName: "plus")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(Color.accentColor, in: Circle())
+        }
+    }
+
+    @ViewBuilder
     private func taskRow(task: WidgetTaskItem, showMeta: Bool) -> some View {
         HStack(spacing: 7) {
             checkButton(taskId: task.id, completed: task.completed)
             Text(task.title)
                 .font(.system(size: 13))
-                .foregroundColor(task.completed ? .secondary : .primary)
                 .strikethrough(task.completed)
+                .foregroundStyle(task.completed ? .secondary : .primary)
                 .lineLimit(1)
             Spacer(minLength: 2)
             if showMeta, let time = task.time, !time.isEmpty {
                 Text(time)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -158,13 +211,13 @@ struct TodoWidgetEntryView: View {
             checkButton(taskId: habit.id, completed: habit.completed)
             Text(habit.title)
                 .font(.system(size: 12.5))
-                .foregroundColor(habit.completed ? .secondary : .primary)
+                .foregroundStyle(habit.completed ? .secondary : .primary)
                 .lineLimit(1)
             Spacer(minLength: 2)
             if habit.streak > 0 {
                 Text("🔥 \(habit.streak)天")
                     .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -173,15 +226,30 @@ struct TodoWidgetEntryView: View {
     private func checkButton(taskId: String, completed: Bool) -> some View {
         if #available(iOS 17.0, *) {
             Button(intent: ToggleTodoIntent(taskId: taskId)) {
-                Image(systemName: completed ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16))
-                    .foregroundColor(completed ? .secondary : .accentColor)
+                checkIcon(completed: completed)
             }
             .buttonStyle(.plain)
         } else {
-            Image(systemName: completed ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 16))
-                .foregroundColor(completed ? .secondary : .accentColor)
+            checkIcon(completed: completed)
+        }
+    }
+
+    @ViewBuilder
+    private func checkIcon(completed: Bool) -> some View {
+        Image(systemName: completed ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 16))
+            .foregroundStyle(completed ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
+            .widgetAccentableIfAvailable(!completed)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func widgetAccentableIfAvailable(_ enabled: Bool = true) -> some View {
+        if #available(iOS 16.0, *), enabled {
+            self.widgetAccentable()
+        } else {
+            self
         }
     }
 }
@@ -193,8 +261,13 @@ struct TodoWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: TodoWidgetProvider()) { entry in
             if #available(iOS 17.0, *) {
-                TodoWidgetEntryView(entry: entry)
-                    .containerBackground(.background, for: .widget)
+                TodoWidgetAdaptiveEntryView(entry: entry)
+                    .containerBackground(for: .widget) {
+                        WidgetGlassBackground()
+                    }
+            } else if #available(iOS 16.0, *) {
+                TodoWidgetAdaptiveEntryView(entry: entry)
+                    .background(Color(UIColor.systemBackground))
             } else {
                 TodoWidgetEntryView(entry: entry)
                     .background(Color(UIColor.systemBackground))
@@ -203,5 +276,27 @@ struct TodoWidget: Widget {
         .configurationDisplayName("悬浮待办")
         .description("查看今日待办与每日打卡，支持桌面直接勾选完成与快速新建。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+@available(iOS 17.0, *)
+private struct WidgetGlassBackground: View {
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        if renderingMode == .fullColor {
+            LinearGradient(
+                colors: [
+                    Color(UIColor.systemBackground),
+                    Color(UIColor.secondarySystemBackground).opacity(0.85),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        } else {
+            // In iOS 26+ Liquid Glass / Clear and iOS 18+ Tinted modes,
+            // WidgetKit renders the native glass platter automatically.
+            Color.clear
+        }
     }
 }
