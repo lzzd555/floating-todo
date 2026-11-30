@@ -9,12 +9,16 @@
 /* Begin PBXBuildFile section */
 		0612DEAE6687F1981F8B6CCE /* TodoWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4116B30B6B90909B16263705 /* TodoWidget.swift */; };
 		10827D7120EBAC7363E33F76 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 7B673DE283F97B117C35F405 /* assets */; };
+		1A279E4B3C472843A6CCD88B /* AppGroupResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A90EBAA265EB2E69EA42B7 /* AppGroupResolver.swift */; };
 		1F87F7543BD2B394790FC0C3 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F45F3B2217E3E60D455F5AC9 /* WidgetKit.framework */; };
 		2DDA1FF9212E71BCE335C4EB /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 128BADDB952056E43B02B7A6 /* Metal.framework */; };
 		2F1E95A1FE6F70D31C6C9B5F /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F61D648F7B4396E22C41A987 /* UIKit.framework */; };
+		38EDE838C072E76A8B538B0E /* AppGroupResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A90EBAA265EB2E69EA42B7 /* AppGroupResolver.swift */; };
+		3FAA255048E417F191C1EC42 /* TodoWidgetDate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A75CA69DA00A99F7F6F86C /* TodoWidgetDate.swift */; };
 		476A465564E9D24879B3FC94 /* TodoWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = ECC2710141804AB895D0BAAD /* TodoWidgetExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		590BE9CC66D5FFDFE2299795 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5A92C0334A5F00C83716EF49 /* libapp.a */; };
 		591E8ED05393721ACD405090 /* IosBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA7314EE6AFF0684069A4BB /* IosBridge.swift */; };
+		59621BF01E04D32D46E4B897 /* TodoWidgetProjector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DF89250D6D7EF05831C659C /* TodoWidgetProjector.swift */; };
 		6FBE61C87DA63B4E70EA9B5A /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 76544AE8F26F8B723940FCDF /* CoreGraphics.framework */; };
 		7072FBD1F0CEE027AF39BC18 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A4BC2FCCA5573718C454E107 /* SwiftUI.framework */; };
 		792B75C9DFC850A0CDEB25B8 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F45F3B2217E3E60D455F5AC9 /* WidgetKit.framework */; };
@@ -61,14 +65,15 @@
 		128BADDB952056E43B02B7A6 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		1DBE133FDE31EF98F187E7F8 /* floating-todo_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "floating-todo_iOS.entitlements"; sourceTree = "<group>"; };
 		206C5F1B29F530BDA1E9723F /* widget_core.rs */ = {isa = PBXFileReference; path = widget_core.rs; sourceTree = "<group>"; };
+		2DF89250D6D7EF05831C659C /* TodoWidgetProjector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoWidgetProjector.swift; sourceTree = "<group>"; };
 		2F9A20D259B32B1EE494A5BE /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		4116B30B6B90909B16263705 /* TodoWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoWidget.swift; sourceTree = "<group>"; };
+		44A75CA69DA00A99F7F6F86C /* TodoWidgetDate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoWidgetDate.swift; sourceTree = "<group>"; };
 		53A55D1ACEC8031143246ABD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		551BA946B0A7F7D85836D74A /* macos_surface.rs */ = {isa = PBXFileReference; path = macos_surface.rs; sourceTree = "<group>"; };
 		5A92C0334A5F00C83716EF49 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		5F695D8E53A704FDBDAA60A9 /* libresolv.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libresolv.tbd; path = usr/lib/libresolv.tbd; sourceTree = SDKROOT; };
 		6A2CEAF4BD3CA83781EC7C32 /* updates.rs */ = {isa = PBXFileReference; path = updates.rs; sourceTree = "<group>"; };
-		6FF5095BCF4ECAB46724477E /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		71243EFC3C91C5446B681BAC /* SystemConfiguration.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SystemConfiguration.framework; path = System/Library/Frameworks/SystemConfiguration.framework; sourceTree = SDKROOT; };
 		722A60773E62744DF204A6FA /* TodoWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TodoWidget.entitlements; sourceTree = "<group>"; };
 		76544AE8F26F8B723940FCDF /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -76,6 +81,7 @@
 		7DC8B8B384C5D9D0B387E5BD /* TodoWidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoWidgetStore.swift; sourceTree = "<group>"; };
 		8BA7314EE6AFF0684069A4BB /* IosBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosBridge.swift; sourceTree = "<group>"; };
 		A4BC2FCCA5573718C454E107 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		A6A90EBAA265EB2E69EA42B7 /* AppGroupResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroupResolver.swift; sourceTree = "<group>"; };
 		AD8741550A61A3E39E1B2AA2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		BFCAABD5E749E7F539CFD9F9 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
 		C08E89230A84AF7272846FCD /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
@@ -127,6 +133,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		04FCB22969435EE622B424E4 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A6A90EBAA265EB2E69EA42B7 /* AppGroupResolver.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
 		4C56531727E74262EDEB4AFE /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -134,14 +148,6 @@
 				ECC2710141804AB895D0BAAD /* TodoWidgetExtension.appex */,
 			);
 			name = Products;
-			sourceTree = "<group>";
-		};
-		5813FE34F88015439469FD8E /* debug */ = {
-			isa = PBXGroup;
-			children = (
-				6FF5095BCF4ECAB46724477E /* libapp.a */,
-			);
-			path = debug;
 			sourceTree = "<group>";
 		};
 		63877EA3F2ACFF3278802D74 /* bindings */ = {
@@ -156,6 +162,7 @@
 			isa = PBXGroup;
 			children = (
 				AC78CA521F8F362ECDDCEAEE /* floating-todo */,
+				04FCB22969435EE622B424E4 /* Shared */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -192,7 +199,6 @@
 		842171CB7C59F4F825030B50 /* Externals */ = {
 			isa = PBXGroup;
 			children = (
-				FB9DC6B684F28B1E36FF66F5 /* arm64 */,
 			);
 			path = Externals;
 			sourceTree = "<group>";
@@ -203,6 +209,8 @@
 				EFE36BBBCA0D3830A7288302 /* Info.plist */,
 				722A60773E62744DF204A6FA /* TodoWidget.entitlements */,
 				4116B30B6B90909B16263705 /* TodoWidget.swift */,
+				44A75CA69DA00A99F7F6F86C /* TodoWidgetDate.swift */,
+				2DF89250D6D7EF05831C659C /* TodoWidgetProjector.swift */,
 				7DC8B8B384C5D9D0B387E5BD /* TodoWidgetStore.swift */,
 			);
 			path = TodoWidget;
@@ -249,21 +257,6 @@
 				82C9A39C6FA80520A498155B /* Frameworks */,
 				4C56531727E74262EDEB4AFE /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		FB9DC6B684F28B1E36FF66F5 /* arm64 */ = {
-			isa = PBXGroup;
-			children = (
-				5813FE34F88015439469FD8E /* debug */,
-			);
-			path = arm64;
-			sourceTree = "<group>";
-		};
-		"TEMP_ECBD9E03-94D1-44BE-A03F-AD2484343831" /* x86_64 */ = {
-			isa = PBXGroup;
-			children = (
-			);
-			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -368,7 +361,6 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
-				"$(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a",
 				"$(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -382,7 +374,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				38EDE838C072E76A8B538B0E /* AppGroupResolver.swift in Sources */,
 				0612DEAE6687F1981F8B6CCE /* TodoWidget.swift in Sources */,
+				3FAA255048E417F191C1EC42 /* TodoWidgetDate.swift in Sources */,
+				59621BF01E04D32D46E4B897 /* TodoWidgetProjector.swift in Sources */,
 				CA9E73075E673D37E719D3AD /* TodoWidgetStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -391,6 +386,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				1A279E4B3C472843A6CCD88B /* AppGroupResolver.swift in Sources */,
 				591E8ED05393721ACD405090 /* IosBridge.swift in Sources */,
 				A8A4A470EFBE08B534239A36 /* main.mm in Sources */,
 			);
@@ -486,7 +482,6 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				VALID_ARCHS = arm64;
 			};
 			name = debug;
 		};
@@ -576,21 +571,18 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				VALID_ARCHS = arm64;
 			};
 			name = release;
 		};
 		C451BCB2B2C196097513B988 /* release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
 				ARCHS = (
 					arm64,
 				);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "floating-todo_iOS/floating-todo_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				ENABLE_BITCODE = NO;
 				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -602,34 +594,32 @@
 					"@executable_path/Frameworks",
 				);
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
-				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-u,_floating_todo_ios_app_group_dir",
 					"-Wl,-u,_floating_todo_ios_free_string",
 					"-Wl,-u,_floating_todo_ios_reload_widgets",
+					"-Wl,-u,_floating_todo_ios_set_theme",
+					"-Wl,-u,_floating_todo_ios_share_file",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.gaopengfei.floating-todo;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.gaopengfei.floating-todo";
 				PRODUCT_NAME = "floating todo";
 				SDKROOT = iphoneos;
 				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				VALID_ARCHS = arm64;
 			};
 			name = release;
 		};
 		F9E3353936CE759125509ECC /* debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
 				ARCHS = (
 					arm64,
 				);
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "floating-todo_iOS/floating-todo_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				ENABLE_BITCODE = NO;
 				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -641,20 +631,20 @@
 					"@executable_path/Frameworks",
 				);
 				"LIBRARY_SEARCH_PATHS[arch=arm64]" = "$(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
-				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = "$(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)";
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-u,_floating_todo_ios_app_group_dir",
 					"-Wl,-u,_floating_todo_ios_free_string",
 					"-Wl,-u,_floating_todo_ios_reload_widgets",
+					"-Wl,-u,_floating_todo_ios_set_theme",
+					"-Wl,-u,_floating_todo_ios_share_file",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.gaopengfei.floating-todo;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.gaopengfei.floating-todo";
 				PRODUCT_NAME = "floating todo";
 				SDKROOT = iphoneos;
 				STRIP_STYLE = "non-global";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				VALID_ARCHS = arm64;
 			};
 			name = debug;
 		};

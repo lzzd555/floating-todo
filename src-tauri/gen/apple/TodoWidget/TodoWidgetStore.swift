@@ -1,135 +1,24 @@
 import Foundation
 import SQLite3
 
-struct WidgetTaskItem: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let time: String?
-    let completed: Bool
-    let kind: String
-    let projectName: String?
-    let projectColor: String?
-    let streak: Int
-}
-
-struct WidgetSnapshotData {
-    let today: String
-    let incompleteCount: Int
-    let completedCount: Int
-    let todayTasks: [WidgetTaskItem]
-    let recentTasks: [WidgetTaskItem]
-    let dailyTasks: [WidgetTaskItem]
-
-    static func empty(today: String) -> WidgetSnapshotData {
-        WidgetSnapshotData(
-            today: today,
-            incompleteCount: 0,
-            completedCount: 0,
-            todayTasks: [],
-            recentTasks: [],
-            dailyTasks: []
-        )
-    }
-}
-
-private struct RawRevision {
-    let revisionId: String
-    let entityType: String
-    let entityId: String
-    let parentRevisionIds: [String]
-    let deviceId: String
-    let modifiedAt: Int64
-    let logicalCounter: Int64
-    let deleted: Bool
-    let payload: [String: Any]
-
-    var entityKey: String { "\(entityType):\(entityId)" }
-
-    init?(dict: [String: Any]) {
-        guard
-            let revisionId = dict["revisionId"] as? String,
-            let entityType = dict["entityType"] as? String,
-            let entityId = dict["entityId"] as? String,
-            let parentRevisionIds = dict["parentRevisionIds"] as? [String],
-            let deviceId = dict["deviceId"] as? String,
-            let modifiedAt = (dict["modifiedAt"] as? NSNumber)?.int64Value,
-            let logicalCounter = (dict["logicalCounter"] as? NSNumber)?.int64Value,
-            let deleted = dict["deleted"] as? Bool,
-            let payload = dict["payload"] as? [String: Any]
-        else {
-            return nil
-        }
-        self.revisionId = revisionId
-        self.entityType = entityType
-        self.entityId = entityId
-        self.parentRevisionIds = parentRevisionIds
-        self.deviceId = deviceId
-        self.modifiedAt = modifiedAt
-        self.logicalCounter = logicalCounter
-        self.deleted = deleted
-        self.payload = payload
-    }
-}
-
+/// Lightweight SQLite store for the iOS WidgetKit extension (`libsqlite3.tbd`),
+/// sharing `todo-v3.sqlite3` inside the App Group container resolved by `AppGroupResolver`.
 enum TodoWidgetStore {
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    static func todayIso() -> String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.dateFormat = "yyyy-MM-dd"
-        return df.string(from: Date())
-    }
-
-    private static func provisionedAppGroups() -> [String] {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let raw = String(data: data, encoding: .isoLatin1),
-              let start = raw.range(of: "<?xml"),
-              let end = raw.range(of: "</plist>")
-        else {
-            return []
-        }
-        let plistString = String(raw[start.lowerBound..<end.upperBound])
-        guard let plistData = plistString.data(using: .utf8),
-              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
-              let entitlements = plist["Entitlements"] as? [String: Any],
-              let groups = entitlements["com.apple.security.application-groups"] as? [String]
-        else {
-            return []
-        }
-        return groups
-    }
-
     static func sharedDatabasePath() -> String? {
-        var candidates: [String] = provisionedAppGroups()
-        if let extBundleId = Bundle.main.bundleIdentifier, !extBundleId.isEmpty {
-            // Strip extension suffix (e.g. com.gaopengfei.floating-todo.<TEAMID>.TodoWidget)
-            // so SideStore/AltStore re-signed App Groups resolve automatically.
-            let parts = extBundleId.split(separator: ".")
-            if parts.count > 1 {
-                let mainBundleId = parts.dropLast().joined(separator: ".")
-                let group = "group.\(mainBundleId)"
-                if !candidates.contains(group) { candidates.append(group) }
-            }
-            let extGroup = "group.\(extBundleId)"
-            if !candidates.contains(extGroup) { candidates.append(extGroup) }
-        }
-        if !candidates.contains("group.com.gaopengfei.floating-todo") {
-            candidates.append("group.com.gaopengfei.floating-todo")
-        }
-        for groupId in candidates {
-            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupId) {
-                return url.appendingPathComponent("todo-v3.sqlite3").path
-            }
-        }
-        return nil
+        AppGroupResolver.sharedDatabaseURL()?.path
     }
 
-    static func loadSnapshot(today: String = todayIso()) -> WidgetSnapshotData {
-        guard let dbPath = sharedDatabasePath(), FileManager.default.fileExists(atPath: dbPath) else {
-            return .empty(today: today)
+    static func loadSnapshot(today explicitToday: String? = nil) -> WidgetSnapshotData {
+        let fallbackToday = explicitToday ?? TodoWidgetDate.todayIso()
+        guard let dbPath = sharedDatabasePath() else {
+            return .failed("未配置共享容器", today: fallbackToday)
         }
+        guard FileManager.default.fileExists(atPath: dbPath) else {
+            return .uninitialized(today: fallbackToday)
+        }
+
         var db: OpaquePointer?
         // Open read-write first so SQLite WAL mode can access/create the -shm index
         // across processes; fall back to read-only if the container is not writable.
@@ -139,40 +28,47 @@ enum TodoWidgetStore {
             db = nil
             guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
                 if let db = db { sqlite3_close(db) }
-                return .empty(today: today)
+                return .failed("无法打开本地数据库", today: fallbackToday)
             }
         }
         guard let db = db else {
-            return .empty(today: today)
+            return .failed("无法打开本地数据库", today: fallbackToday)
         }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 5000)
 
-        guard let rawJson = queryDocumentJson(db: db),
-              let data = rawJson.data(using: .utf8),
+        guard let rawJson = queryDocumentJson(db: db) else {
+            return .uninitialized(today: fallbackToday)
+        }
+        guard let data = rawJson.data(using: .utf8),
               let doc = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else {
-            return .empty(today: today)
+            return .failed("本地数据解析失败", today: fallbackToday)
         }
-        return projectSnapshot(doc: doc, today: today)
+        return TodoWidgetProjector.projectSnapshot(doc: doc, explicitToday: explicitToday)
     }
 
     @discardableResult
-    static func toggleTask(taskId: String, today: String = todayIso()) -> WidgetSnapshotData {
-        guard let dbPath = sharedDatabasePath(), FileManager.default.fileExists(atPath: dbPath) else {
-            return .empty(today: today)
+    static func toggleTask(taskId: String, today explicitToday: String? = nil) -> WidgetSnapshotData {
+        let fallbackToday = explicitToday ?? TodoWidgetDate.todayIso()
+        guard let dbPath = sharedDatabasePath() else {
+            return .failed("未配置共享容器", today: fallbackToday)
         }
+        guard FileManager.default.fileExists(atPath: dbPath) else {
+            return .uninitialized(today: fallbackToday)
+        }
+
         var db: OpaquePointer?
         guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db = db else {
             if let db = db { sqlite3_close(db) }
-            return .empty(today: today)
+            return .failed("无法写入本地数据库", today: fallbackToday)
         }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 5000)
         sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;", nil, nil, nil)
 
         guard sqlite3_exec(db, "BEGIN IMMEDIATE;", nil, nil, nil) == SQLITE_OK else {
-            return loadSnapshot(today: today)
+            return loadSnapshot(today: explicitToday)
         }
 
         func rollback() {
@@ -188,22 +84,25 @@ enum TodoWidgetStore {
               var outbox = doc["outbox"] as? [String]
         else {
             rollback()
-            return .empty(today: today)
+            return .failed("不支持的数据版本", today: fallbackToday)
         }
 
+        let tzId = TodoWidgetProjector.documentTimeZone(doc)
+        let today = explicitToday ?? TodoWidgetDate.todayIso(timeZoneId: tzId)
+
         let revisions = rawRevs.compactMap(RawRevision.init)
-        let headsMap = entityHeads(revisions)
+        let headsMap = TodoWidgetProjector.entityHeads(revisions)
         guard let taskHeads = headsMap["task:\(taskId)"],
               let taskWinner = taskHeads.last,
               !taskWinner.deleted
         else {
             rollback()
-            return projectSnapshot(doc: doc, today: today)
+            return TodoWidgetProjector.projectSnapshot(doc: doc, explicitToday: today)
         }
 
         let clockArr = doc["clock"] as? [NSNumber] ?? []
         let clockTime = clockArr.first?.int64Value ?? 0
-        let clockCounter = (clockArr.count > 1 ? clockArr[1].int64Value : 0)
+        let clockCounter = clockArr.count > 1 ? clockArr[1].int64Value : 0
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let time = max(nowMs, clockTime)
         let counter = (time == clockTime) ? (clockCounter + 1) : 0
@@ -222,7 +121,9 @@ enum TodoWidgetStore {
             let prevDone = (prevWinner != nil && !prevWinner!.deleted)
                 ? ((prevWinner!.payload["completed"] as? Bool) ?? false)
                 : false
-            let parentIds = prevWinner.map { [$0.revisionId] } ?? []
+            let parentIds = prevWinner.map {
+                TodoWidgetProjector.equalStateHeadIds(heads: compHeads, winner: $0)
+            } ?? []
             newRev = [
                 "revisionId": revisionId,
                 "entityType": "completion",
@@ -243,11 +144,12 @@ enum TodoWidgetStore {
             let prevDone = (taskWinner.payload["completed"] as? Bool) ?? false
             var payload = taskWinner.payload
             payload["completed"] = !prevDone
+            let parentIds = TodoWidgetProjector.equalStateHeadIds(heads: taskHeads, winner: taskWinner)
             newRev = [
                 "revisionId": revisionId,
                 "entityType": "task",
                 "entityId": taskId,
-                "parentRevisionIds": [taskWinner.revisionId],
+                "parentRevisionIds": parentIds,
                 "deviceId": deviceId,
                 "modifiedAt": time,
                 "logicalCounter": counter,
@@ -270,7 +172,7 @@ enum TodoWidgetStore {
               let revJson = String(data: revData, encoding: .utf8)
         else {
             rollback()
-            return projectSnapshot(doc: doc, today: today)
+            return TodoWidgetProjector.projectSnapshot(doc: doc, explicitToday: today)
         }
 
         let okDoc = execBind(
@@ -290,10 +192,12 @@ enum TodoWidgetStore {
         )
 
         if okDoc && okRev && okOut && sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK {
-            return projectSnapshot(doc: doc, today: today)
+            // Checkpoint WAL passively so the main app reads the committed state reliably.
+            sqlite3_exec(db, "PRAGMA wal_checkpoint(PASSIVE);", nil, nil, nil)
+            return TodoWidgetProjector.projectSnapshot(doc: doc, explicitToday: today)
         } else {
             rollback()
-            return loadSnapshot(today: today)
+            return loadSnapshot(today: explicitToday)
         }
     }
 
@@ -321,220 +225,5 @@ enum TodoWidgetStore {
             sqlite3_bind_text(stmt, Int32(idx + 1), val, -1, sqliteTransient)
         }
         return sqlite3_step(stmt) == SQLITE_DONE
-    }
-
-    private static func compareRevision(_ a: RawRevision, _ b: RawRevision) -> Bool {
-        if a.modifiedAt != b.modifiedAt { return a.modifiedAt < b.modifiedAt }
-        if a.logicalCounter != b.logicalCounter { return a.logicalCounter < b.logicalCounter }
-        if a.deviceId != b.deviceId { return a.deviceId < b.deviceId }
-        return a.revisionId < b.revisionId
-    }
-
-    private static func entityHeads(_ revisions: [RawRevision]) -> [String: [RawRevision]] {
-        var byId: [String: RawRevision] = [:]
-        for r in revisions { byId[r.revisionId] = r }
-
-        var deps: [String: Int] = [:]
-        var children: [String: [String]] = [:]
-        var ready: [String] = []
-        for r in revisions {
-            var missing = 0
-            for pid in r.parentRevisionIds {
-                missing += 1
-                if let p = byId[pid], p.entityKey == r.entityKey {
-                    children[pid, default: []].append(r.revisionId)
-                }
-            }
-            deps[r.revisionId] = missing
-            if missing == 0 { ready.append(r.revisionId) }
-        }
-
-        var valid = Set<String>()
-        var idx = 0
-        while idx < ready.count {
-            let id = ready[idx]
-            idx += 1
-            valid.insert(id)
-            for child in children[id] ?? [] {
-                let next = (deps[child] ?? 1) - 1
-                deps[child] = next
-                if next == 0 { ready.append(child) }
-            }
-        }
-
-        var parents = Set<String>()
-        for r in revisions where valid.contains(r.revisionId) {
-            for pid in r.parentRevisionIds { parents.insert(pid) }
-        }
-
-        var groups: [String: [RawRevision]] = [:]
-        for r in revisions where valid.contains(r.revisionId) && !parents.contains(r.revisionId) {
-            groups[r.entityKey, default: []].append(r)
-        }
-        for key in groups.keys {
-            groups[key]?.sort(by: compareRevision)
-        }
-        return groups
-    }
-
-    private static func parseIsoDate(_ s: String) -> Date? {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(secondsFromGMT: 0)
-        df.dateFormat = "yyyy-MM-dd"
-        return df.date(from: s)
-    }
-
-    private static func shiftIsoDate(_ s: String, days: Int) -> String {
-        guard let d = parseIsoDate(s),
-              let shifted = Calendar(identifier: .gregorian).date(byAdding: .day, value: days, to: d)
-        else { return s }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(secondsFromGMT: 0)
-        df.dateFormat = "yyyy-MM-dd"
-        return df.string(from: shifted)
-    }
-
-    private static func daysBetween(_ from: String, _ to: String) -> Int? {
-        guard let a = parseIsoDate(from), let b = parseIsoDate(to) else { return nil }
-        return Int(round(b.timeIntervalSince(a) / 86400.0))
-    }
-
-    private static func projectSnapshot(doc: [String: Any], today: String) -> WidgetSnapshotData {
-        guard let rawRevs = doc["revisions"] as? [[String: Any]] else {
-            return .empty(today: today)
-        }
-        let revisions = rawRevs.compactMap(RawRevision.init)
-        let heads = entityHeads(revisions)
-        var current: [String: RawRevision] = [:]
-        for (k, list) in heads {
-            if let winner = list.last { current[k] = winner }
-        }
-
-        var projects: [String: (String, String)] = [:]
-        var completions: [String: Bool] = [:]
-        var orders: [String: Double] = [:]
-
-        for r in current.values where !r.deleted {
-            if r.entityType == "projects" {
-                let name = (r.payload["name"] as? String) ?? ""
-                let color = (r.payload["color"] as? String) ?? ""
-                projects[r.entityId] = (name, color)
-            } else if r.entityType == "completion" {
-                if let done = r.payload["completed"] as? Bool {
-                    completions[r.entityId] = done
-                }
-            } else if r.entityType == "order" {
-                if let pos = (r.payload["position"] as? NSNumber)?.doubleValue {
-                    orders[r.entityId] = pos
-                }
-            }
-        }
-
-        var byDay: [[(WidgetTaskItem, Double)]] = [[], [], []]
-        var daily: [(WidgetTaskItem, Double)] = []
-
-        for r in current.values where r.entityType == "task" && !r.deleted {
-            let p = r.payload
-            guard let id = p["id"] as? String else { continue }
-            let title = (p["title"] as? String) ?? ""
-            let kind = (p["kind"] as? String) ?? "one_off"
-            let time = p["time"] as? String
-            let createdAt = (p["createdAt"] as? NSNumber)?.doubleValue ?? 0
-            let projId = p["projectId"] as? String
-            let proj = projId.flatMap { projects[$0] }
-
-            if kind == "daily" {
-                let done = completions["\(id)/\(today)"] ?? false
-                var day = done ? today : shiftIsoDate(today, days: -1)
-                var streak = 0
-                while completions["\(id)/\(day)"] == true {
-                    streak += 1
-                    day = shiftIsoDate(day, days: -1)
-                }
-                if let legacy = p["legacyStreak"] as? [String: Any],
-                   completions["\(id)/\(day)"] == nil,
-                   let lDate = legacy["date"] as? String,
-                   let lCount = (legacy["count"] as? NSNumber)?.intValue
-                {
-                    let start = shiftIsoDate(lDate, days: 1 - lCount)
-                    if day >= start && day <= lDate, let diff = daysBetween(start, day) {
-                        streak += max(0, diff + 1)
-                    }
-                }
-                daily.append((
-                    WidgetTaskItem(
-                        id: id,
-                        title: title,
-                        time: time,
-                        completed: done,
-                        kind: "daily",
-                        projectName: proj?.0,
-                        projectColor: proj?.1,
-                        streak: streak
-                    ),
-                    createdAt
-                ))
-            } else {
-                let done = (p["completed"] as? Bool) ?? false
-                guard let scheduledDate = p["scheduledDate"] as? String,
-                      let offset = daysBetween(today, scheduledDate)
-                else { continue }
-                if offset < 0 && done { continue }
-                if offset <= 2 {
-                    let bucket = max(0, offset)
-                    byDay[bucket].append((
-                        WidgetTaskItem(
-                            id: id,
-                            title: title,
-                            time: time,
-                            completed: done,
-                            kind: "one_off",
-                            projectName: proj?.0,
-                            projectColor: proj?.1,
-                            streak: 0
-                        ),
-                        createdAt
-                    ))
-                }
-            }
-        }
-
-        func sortBucket(_ list: inout [(WidgetTaskItem, Double)]) {
-            list.sort { a, b in
-                if a.0.completed != b.0.completed { return !a.0.completed }
-                let pa = orders[a.0.id] ?? -a.1
-                let pb = orders[b.0.id] ?? -b.1
-                if pa != pb { return pa < pb }
-                if a.1 != b.1 { return a.1 > b.1 }
-                return a.0.id < b.0.id
-            }
-        }
-
-        for i in 0..<3 { sortBucket(&byDay[i]) }
-        sortBucket(&daily)
-
-        var recent: [WidgetTaskItem] = []
-        outer: for bucket in byDay {
-            for (item, _) in bucket where !item.completed {
-                recent.append(item)
-                if recent.count >= 3 { break outer }
-            }
-        }
-
-        let todayTasks = byDay[0].map(\.0)
-        let dailyTasks = daily.map(\.0)
-        let incomplete = todayTasks.filter { !$0.completed }.count
-        let completed = todayTasks.filter { $0.completed }.count
-
-        return WidgetSnapshotData(
-            today: today,
-            incompleteCount: incomplete,
-            completedCount: completed,
-            todayTasks: todayTasks,
-            recentTasks: recent,
-            dailyTasks: dailyTasks
-        )
     }
 }

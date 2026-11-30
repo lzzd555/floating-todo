@@ -70,19 +70,18 @@ targets:
         CFBundleVersion: "0.4.2"
     entitlements:
       path: floating-todo_iOS/floating-todo_iOS.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.gaopengfei.floating-todo
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
         RUST_LOG: info
     settings:
       base:
-        ENABLE_BITCODE: false
         SWIFT_VERSION: "5.0"
         ARCHS: [arm64]
-        VALID_ARCHS: arm64 
-        LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
         LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
-        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
         STRIP_STYLE: non-global
         OTHER_LDFLAGS:
@@ -90,6 +89,8 @@ targets:
           - -Wl,-u,_floating_todo_ios_app_group_dir
           - -Wl,-u,_floating_todo_ios_free_string
           - -Wl,-u,_floating_todo_ios_reload_widgets
+          - -Wl,-u,_floating_todo_ios_set_theme
+          - -Wl,-u,_floating_todo_ios_share_file
       groups: [app]
     dependencies:
       - target: TodoWidgetExtension
@@ -112,17 +113,17 @@ targets:
         name: Build Rust Code
         basedOnDependencyAnalysis: false
         outputFiles:
-          - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
   TodoWidgetExtension:
     type: app-extension
     platform: iOS
     sources:
       - path: TodoWidget
+      - path: Sources/Shared
     info:
       path: TodoWidget/Info.plist
       properties:
-        CFBundleDisplayName: $(PRODUCT_NAME)
+        CFBundleDisplayName: 悬浮待办
         CFBundleShortVersionString: 0.4.2
         CFBundleVersion: "0.4.2"
         NSExtension:
@@ -130,6 +131,9 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
       path: TodoWidget/TodoWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.gaopengfei.floating-todo
     settings:
       base:
         PRODUCT_NAME: TodoWidgetExtension
@@ -140,7 +144,6 @@ targets:
         SKIP_INSTALL: YES
         GENERATE_INFOPLIST_FILE: NO
         ARCHS: [arm64]
-        VALID_ARCHS: arm64
         EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
     dependencies:
       - sdk: SwiftUI.framework
