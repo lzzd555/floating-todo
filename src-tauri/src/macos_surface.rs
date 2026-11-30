@@ -1,17 +1,8 @@
 //! macOS native glass surface management:
 //! - macOS 26+ (Tahoe and newer): native Liquid Glass (`NSGlassEffectView`),
-//!   loaded dynamically via the Objective-C runtime so builds remain compatible
-//!   with older macOS SDKs and deployment targets.
+//!   loaded dynamically via the Objective-C runtime with explicit `respondsToSelector:`
+//!   checks so builds remain compatible with older macOS SDKs and future runtime updates.
 //! - macOS < 26: native frosted glass (`NSVisualEffectView`) fallback.
-//!
-//! Unlike `tauri::Window::set_effects`, this module:
-//! 1. Properly removes all glass/vibrancy subviews when disabling glass
-//!    (preventing stale frosted borders in flat mode or multi-card floating modes).
-//! 2. Insets the native glass view frame by `inset` pt so the effect aligns
-//!    pixel-for-pixel with `.panel` (24px radius) and `.mini-bar` (18px radius)
-//!    while leaving the 12px shadow/resize gutter completely transparent.
-//! 3. Syncs opacity in-place on the native view so the opacity slider smoothly
-//!    controls real translucency without recreating views or flickering.
 
 use objc2::{
     msg_send,
@@ -24,12 +15,14 @@ use objc2_app_kit::{
     NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowOrderingMode,
 };
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRect, NSSize};
-use tauri::{Theme, WebviewWindow};
+use tauri::WebviewWindow;
+
+use crate::desktop::parse_theme;
 
 const GLASS_STYLE_REGULAR: isize = 0;
 const GLASS_STYLE_CLEAR: isize = 1;
 
-pub fn apply_surface(
+pub async fn apply_surface(
     window: &WebviewWindow,
     vibrancy: bool,
     theme: &str,
@@ -37,16 +30,11 @@ pub fn apply_surface(
     inset: f64,
     opacity: f64,
 ) -> Result<String, String> {
-    let target_theme = match theme {
-        "light" => Some(Theme::Light),
-        "dark" => Some(Theme::Dark),
-        _ => None,
-    };
-    let _ = window.set_theme(target_theme);
+    let _ = window.set_theme(parse_theme(theme));
     let _ = window.set_shadow(false);
 
     let win = window.clone();
-    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
     window
         .run_on_main_thread(move || {
             let result = unsafe { apply_on_main_thread(&win, vibrancy, radius, inset, opacity) };
@@ -54,7 +42,7 @@ pub fn apply_surface(
         })
         .map_err(|error| error.to_string())?;
 
-    rx.recv()
+    rx.await
         .map_err(|_| "macos surface update channel closed".to_string())?
 }
 
@@ -77,7 +65,7 @@ unsafe fn apply_on_main_thread(
     }
     let ns_window: &NSWindow = &*(raw_ns_window as *const NSWindow);
     let Some(content_view) = ns_window.contentView() else {
-        return Ok("off".to_string());
+        return Ok("flat".to_string());
     };
 
     ns_window.setOpaque(false);
@@ -88,13 +76,19 @@ unsafe fn apply_on_main_thread(
     if !vibrancy {
         remove_surface_views(&content_view, glass_cls);
         ns_window.invalidateShadow();
-        return Ok("off".to_string());
+        return Ok("flat".to_string());
     }
 
     let bounds = content_view.bounds();
     let pad = inset.max(0.0);
-    let width = (bounds.size.width - pad * 2.0).max(0.0);
-    let height = (bounds.size.height - pad * 2.0).max(0.0);
+    // Guard against degenerate zero-size startup bounds that would invert autoresizing margins.
+    if bounds.size.width <= pad * 2.0 || bounds.size.height <= pad * 2.0 {
+        remove_surface_views(&content_view, glass_cls);
+        ns_window.invalidateShadow();
+        return Ok("flat".to_string());
+    }
+    let width = bounds.size.width - pad * 2.0;
+    let height = bounds.size.height - pad * 2.0;
     let frame = NSRect::new(
         NSPoint::new(bounds.origin.x + pad, bounds.origin.y + pad),
         NSSize::new(width, height),
@@ -104,7 +98,8 @@ unsafe fn apply_on_main_thread(
 
     if let Some(cls) = glass_cls {
         // Remove any legacy NSVisualEffectView subviews and reuse an existing NSGlassEffectView if present.
-        let existing = find_and_prune_surface_views(&content_view, cls, Some(NSVisualEffectView::class()));
+        let existing =
+            find_and_prune_surface_views(&content_view, cls, Some(NSVisualEffectView::class()));
         let glass_view: Retained<NSView> = match existing {
             Some(view) => view,
             None => {
@@ -129,9 +124,20 @@ unsafe fn apply_on_main_thread(
         } else {
             GLASS_STYLE_REGULAR
         };
-        let () = msg_send![&*glass_view, setCornerRadius: corner];
-        let () = msg_send![&*glass_view, setStyle: style];
-        let () = msg_send![&*glass_view, setTintColor: std::ptr::null::<NSColor>()];
+        let responds_corner: bool =
+            msg_send![&*glass_view, respondsToSelector: sel!(setCornerRadius:)];
+        if responds_corner {
+            let () = msg_send![&*glass_view, setCornerRadius: corner];
+        }
+        let responds_style: bool = msg_send![&*glass_view, respondsToSelector: sel!(setStyle:)];
+        if responds_style {
+            let () = msg_send![&*glass_view, setStyle: style];
+        }
+        let responds_tint: bool =
+            msg_send![&*glass_view, respondsToSelector: sel!(setTintColor:)];
+        if responds_tint {
+            let () = msg_send![&*glass_view, setTintColor: std::ptr::null::<NSColor>()];
+        }
         glass_view.setAlphaValue((clamped_opacity * 1.05).clamp(0.2, 1.0));
         ns_window.invalidateShadow();
         return Ok("liquid".to_string());
@@ -140,6 +146,7 @@ unsafe fn apply_on_main_thread(
     // macOS < 26 fallback: NSVisualEffectView
     let existing = find_and_prune_surface_views(&content_view, NSVisualEffectView::class(), None);
     let effect_view: Retained<NSVisualEffectView> = match existing {
+        // SAFETY: `find_and_prune_surface_views` verified `isKindOfClass(NSVisualEffectView::class())`.
         Some(view) => Retained::cast_unchecked::<NSVisualEffectView>(view),
         None => {
             let view = NSVisualEffectView::initWithFrame(mtm.alloc(), frame);
@@ -161,7 +168,8 @@ unsafe fn apply_on_main_thread(
     };
 
     effect_view.setFrame(frame);
-    let responds_corner: bool = msg_send![&*effect_view, respondsToSelector: sel!(setCornerRadius:)];
+    let responds_corner: bool =
+        msg_send![&*effect_view, respondsToSelector: sel!(setCornerRadius:)];
     if responds_corner {
         let () = msg_send![&*effect_view, setCornerRadius: corner];
     } else {

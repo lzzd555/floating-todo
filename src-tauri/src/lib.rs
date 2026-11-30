@@ -1,132 +1,145 @@
-#[cfg(desktop)]
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-};
-use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_dialog::DialogExt;
+//! Floating Todo Tauri v2 backend entrypoint and cross-platform command bindings.
 
-#[derive(Default)]
-struct PendingDeepLinksState {
-    ready: bool,
-    urls: Vec<String>,
-}
-
-#[derive(Default)]
-struct PendingDeepLinks(Mutex<PendingDeepLinksState>);
-
-/// 前端初始化完成后拉取冷启动期间收到的 Deep Link，并标记前端已就绪。
-#[tauri::command]
-fn take_pending_deep_links(state: tauri::State<'_, PendingDeepLinks>) -> Vec<String> {
-    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    guard.ready = true;
-    std::mem::take(&mut guard.urls)
-}
+#[cfg(target_os = "android")]
+mod android_bridge;
 mod credential_store;
+mod deep_links;
+#[cfg(desktop)]
+mod desktop;
+#[cfg(target_os = "ios")]
+mod ios_bridge;
 mod lan;
-mod sync_storage;
-mod updates;
-mod widget_core;
-
 #[cfg(target_os = "macos")]
 mod macos_surface;
-
+mod storage;
+mod updates;
+#[cfg(any(target_os = "android", test))]
+mod widget;
 #[cfg(target_os = "windows")]
 mod windows_desktop;
 
-/// 显示或隐藏悬浮窗。
-#[cfg(desktop)]
-fn toggle_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
-        } else {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
-    }
-}
+use tauri::AppHandle;
+#[cfg(any(mobile, target_os = "windows"))]
+use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
-/// 导出数据到用户选择的文件（移动端写入应用缓存目录以便原生分享）。
-#[tauri::command]
-async fn export_data(app: AppHandle, json: String) -> Result<bool, String> {
-    #[cfg(desktop)]
-    {
-        let file = app
-            .dialog()
-            .file()
-            .add_filter("JSON", &["json"])
-            .set_file_name("floating-todo-backup.json")
-            .blocking_save_file();
-        match file {
-            Some(p) => {
-                let path = p.into_path().map_err(|e| e.to_string())?;
-                std::fs::write(path, json).map_err(|e| e.to_string())?;
-                Ok(true)
-            }
-            None => Ok(false),
-        }
-    }
-    #[cfg(mobile)]
-    {
-        let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let path = dir.join("floating-todo-backup.json");
-        std::fs::write(&path, json).map_err(|e| e.to_string())?;
-        Ok(true)
-    }
-}
+const MAX_IMPORT_BYTES: u64 = 32 * 1024 * 1024;
 
-/// 从用户选择的文件导入数据，返回文件内容。
+/// 导出数据到用户选择的文件（移动端写入应用缓存目录并拉起原生分享面板），返回导出的文件路径。
 #[tauri::command]
-async fn import_data(app: AppHandle) -> Result<Option<String>, String> {
+async fn export_data(app: AppHandle, json: String) -> Result<Option<String>, String> {
     #[cfg(desktop)]
-    {
-        let file = app
-            .dialog()
-            .file()
-            .add_filter("JSON", &["json"])
-            .blocking_pick_file();
-        match file {
-            Some(p) => {
-                let path = p.into_path().map_err(|e| e.to_string())?;
-                let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                Ok(Some(content))
-            }
-            None => Ok(None),
-        }
-    }
-    #[cfg(mobile)]
     {
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.dialog()
             .file()
             .add_filter("JSON", &["json"])
-            .pick_file(move |file| {
+            .set_file_name("floating-todo-backup.json")
+            .save_file(move |file| {
                 let _ = tx.send(file);
             });
         match rx.await.map_err(|e| e.to_string())? {
             Some(p) => {
                 let path = p.into_path().map_err(|e| e.to_string())?;
-                let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                Ok(Some(content))
+                let display = path.to_string_lossy().into_owned();
+                tokio::task::spawn_blocking(move || std::fs::write(&path, json))
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                Ok(Some(display))
             }
             None => Ok(None),
         }
     }
+    #[cfg(mobile)]
+    {
+        let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        let path = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let path = dir.join("floating-todo-backup.json");
+            std::fs::write(&path, json).map_err(|e| e.to_string())?;
+            Ok(path)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let display = path.to_string_lossy().into_owned();
+        #[cfg(target_os = "ios")]
+        {
+            let _ = ios_bridge::share_file(&path);
+        }
+        #[cfg(target_os = "android")]
+        {
+            let share_path = display.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                android_bridge::share_backup_file(&share_path)
+            })
+            .await;
+        }
+        Ok(Some(display))
+    }
+}
+
+fn read_file_bounded(path: &std::path::Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_IMPORT_BYTES {
+        return Err("备份文件过大（超过 32 MB 上限）".into());
+    }
+    std::fs::read_to_string(path).map_err(|e| e.to_string())
+}
+
+/// 从用户选择的文件导入数据，返回文件内容（带 32 MB 大小上限，Android 支持 SAF `content://` URI）。
+#[tauri::command]
+async fn import_data(app: AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("JSON", &["json"])
+        .pick_file(move |file| {
+            let _ = tx.send(file);
+        });
+    let Some(picked) = rx.await.map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+
+    #[cfg(target_os = "android")]
+    if let FilePath::Url(url) = &picked {
+        if url.scheme() == "content" {
+            let uri = url.to_string();
+            let content =
+                tokio::task::spawn_blocking(move || android_bridge::read_content_uri(&uri))
+                    .await
+                    .map_err(|e| e.to_string())??;
+            if let Some(ref text) = content {
+                if text.len() as u64 > MAX_IMPORT_BYTES {
+                    return Err("备份文件过大（超过 32 MB 上限）".into());
+                }
+            }
+            return Ok(content);
+        }
+    }
+
+    let path = match picked {
+        FilePath::Path(p) => p,
+        FilePath::Url(url) => url
+            .to_file_path()
+            .map_err(|_| "无法访问所选文件路径".to_string())?,
+    };
+    let content = tokio::task::spawn_blocking(move || read_file_bounded(&path))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(Some(content))
 }
 
 /// 将窗口放入 Windows 桌面层，使其在 Win+D 显示桌面后仍然可见。
 #[tauri::command]
-fn set_desktop_mode(app: AppHandle, enabled: bool) -> Result<(), String> {
+async fn set_desktop_mode(app: AppHandle, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let window = app
             .get_webview_window("main")
             .ok_or_else(|| "main window not found".to_string())?;
-        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-        windows_desktop::set_desktop_mode(windows::Win32::Foundation::HWND(hwnd.0), enabled)
+        windows_desktop::set_desktop_mode_window(&window, enabled).await
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -137,11 +150,14 @@ fn set_desktop_mode(app: AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_window_screen_position(window: tauri::WebviewWindow, x: i32, y: i32) -> Result<(), String> {
+async fn set_window_screen_position(
+    window: tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-        windows_desktop::set_screen_position(windows::Win32::Foundation::HWND(hwnd.0), x, y)
+        windows_desktop::set_screen_position_window(&window, x, y).await
     }
     #[cfg(all(desktop, not(target_os = "windows")))]
     {
@@ -156,32 +172,61 @@ fn set_window_screen_position(window: tauri::WebviewWindow, x: i32, y: i32) -> R
     }
 }
 
-/// 在 macOS 上切换原生液态玻璃（NSGlassEffectView）/ 毛玻璃（NSVisualEffectView）与精准内边距裁剪；其他平台为空操作。
+/// 跨平台同步原生窗口材质与明暗主题：
+/// - macOS：切换原生液态玻璃（NSGlassEffectView）/ 毛玻璃（NSVisualEffectView）与精准内边距裁剪
+/// - Windows / Linux：同步原生窗口主题（light / dark / system）
+/// - iOS / Android：同步原生窗口底色与系统状态栏/导航栏图标明暗
 #[tauri::command]
-fn set_window_surface(
+#[allow(clippy::too_many_arguments)]
+async fn set_window_surface(
     window: tauri::WebviewWindow,
-    vibrancy: bool,
+    vibrancy: Option<bool>,
+    surface: Option<String>,
     theme: String,
-    radius: f64,
-    inset: f64,
+    radius: Option<f64>,
+    inset: Option<f64>,
     opacity: Option<f64>,
+    custom_bg: Option<String>,
 ) -> Result<String, String> {
+    let enable_vibrancy = vibrancy.unwrap_or_else(|| surface.as_deref() == Some("glass"));
+
     #[cfg(target_os = "macos")]
     {
+        let _ = custom_bg;
         macos_surface::apply_surface(
             &window,
-            vibrancy,
+            enable_vibrancy,
             &theme,
-            radius,
-            inset,
+            radius.unwrap_or(24.0),
+            inset.unwrap_or(12.0),
             opacity.unwrap_or(0.78),
         )
+        .await
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(desktop, not(target_os = "macos")))]
     {
-        let _ = (window, vibrancy, theme, radius, inset, opacity);
-        Ok("off".to_string())
+        let _ = (enable_vibrancy, radius, inset, opacity, custom_bg);
+        let _ = window.set_theme(desktop::parse_theme(&theme));
+        Ok("flat".to_string())
+    }
+
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (window, enable_vibrancy, radius, inset, opacity);
+        ios_bridge::set_theme(&theme, custom_bg.as_deref());
+        Ok("flat".to_string())
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        let _ = (window, enable_vibrancy, radius, inset, opacity);
+        let bg = custom_bg.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            android_bridge::apply_theme(&theme, bg.as_deref());
+        })
+        .await;
+        Ok("flat".to_string())
     }
 }
 
@@ -191,7 +236,6 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .manage(lan::LanState::default())
         .manage(updates::UpdateState::default())
-        .manage(PendingDeepLinks::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init());
@@ -208,104 +252,36 @@ pub fn run() {
 
     builder
         .invoke_handler(tauri::generate_handler![
-            lan::lan_device_name, lan::lan_start, lan::lan_stop, lan::lan_status, lan::lan_codes, lan::lan_rotate,
-            lan::lan_revoke, lan::lan_discover, lan::lan_pair, lan::lan_pull, lan::lan_poll,
-            sync_storage::storage_load,
-            sync_storage::storage_save,
-            sync_storage::sync_set_password,
-            sync_storage::dav_request,
+            lan::lan_device_name,
+            lan::lan_start,
+            lan::lan_stop,
+            lan::lan_status,
+            lan::lan_codes,
+            lan::lan_rotate,
+            lan::lan_revoke,
+            lan::lan_discover,
+            lan::lan_pair,
+            lan::lan_pull,
+            lan::lan_poll,
+            storage::storage_load,
+            storage::storage_save,
+            storage::webdav::sync_set_password,
+            storage::webdav::dav_request,
             updates::check_for_updates,
             updates::install_update,
             updates::installed_version,
-            widget_core::widget_snapshot,
-            widget_core::widget_toggle,
+            deep_links::take_pending_deep_links,
             export_data,
             import_data,
             set_desktop_mode,
             set_window_screen_position,
-            set_window_surface,
-            take_pending_deep_links
+            set_window_surface
         ])
         .setup(|app| {
-            #[cfg(not(desktop))]
-            let _ = app;
-            // macOS：作为状态栏小组件运行，不占用程序坞。
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            deep_links::bind_app_handle(app.handle());
 
             #[cfg(desktop)]
-            {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.set_focus();
-                }
-
-                // 全局快捷键：CmdOrCtrl+Shift+Space 唤起并聚焦输入框（快速捕获）。
-                use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-                let handle = app.handle().clone();
-                let _ = app.global_shortcut().on_shortcut(
-                    "CommandOrControl+Shift+Space",
-                    move |_app, _shortcut, event| {
-                        if event.state == ShortcutState::Pressed {
-                            if let Some(win) = handle.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                                let _ = win.emit("quick-capture", ());
-                            }
-                        }
-                    },
-                );
-
-                let toggle_item =
-                    MenuItem::with_id(app, "toggle", "显示/隐藏小组件", true, None::<&str>)?;
-                #[cfg(target_os = "windows")]
-                let desktop_item =
-                    MenuItem::with_id(app, "desktop", "切换固定在桌面", true, None::<&str>)?;
-                let passthrough_item =
-                    MenuItem::with_id(app, "passthrough", "切换鼠标穿透", true, None::<&str>)?;
-                let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-                #[cfg(target_os = "windows")]
-                let menu = Menu::with_items(
-                    app,
-                    &[&toggle_item, &desktop_item, &passthrough_item, &quit_item],
-                )?;
-                #[cfg(not(target_os = "windows"))]
-                let menu = Menu::with_items(app, &[&toggle_item, &passthrough_item, &quit_item])?;
-
-                let _tray = TrayIconBuilder::new()
-                    .icon(app.default_window_icon().unwrap().clone())
-                    .tooltip("悬浮待办")
-                    .menu(&menu)
-                    .show_menu_on_left_click(false)
-                    .on_menu_event(|app, event| match event.id.as_ref() {
-                        "toggle" => toggle_window(app),
-                        "passthrough" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.emit("toggle-passthrough", ());
-                            }
-                        }
-                        "desktop" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.emit("toggle-desktop-mode", ());
-                            }
-                        }
-                        "quit" => app.exit(0),
-                        _ => {}
-                    })
-                    .on_tray_icon_event(|tray, event| {
-                        if let TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
-                        } = event
-                        {
-                            toggle_window(tray.app_handle());
-                        }
-                    })
-                    .build(app)?;
-            }
+            desktop::setup(app)?;
 
             Ok(())
         })
@@ -313,21 +289,15 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
-            if let tauri::RunEvent::Opened { urls } = event {
-                let raw_urls: Vec<String> = urls.into_iter().map(|u| u.to_string()).collect();
-                if !raw_urls.is_empty() {
-                    let state = app_handle.state::<PendingDeepLinks>();
-                    let ready = {
-                        let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-                        if guard.ready {
-                            true
-                        } else {
-                            guard.urls.extend(raw_urls.iter().cloned());
-                            false
-                        }
-                    };
-                    if ready {
-                        let _ = app_handle.emit("deep-link", raw_urls);
+            {
+                #[cfg(not(target_os = "macos"))]
+                let _ = app_handle;
+                if let tauri::RunEvent::Opened { urls } = event {
+                    let raw_urls: Vec<String> = urls.into_iter().map(|u| u.to_string()).collect();
+                    if !raw_urls.is_empty() {
+                        #[cfg(target_os = "macos")]
+                        desktop::show_main_window(app_handle);
+                        deep_links::enqueue_deep_links(raw_urls);
                     }
                 }
             }

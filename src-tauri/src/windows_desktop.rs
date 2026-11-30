@@ -3,8 +3,12 @@
 //! Explorer exposes the wallpaper/desktop surface through Progman and WorkerW
 //! windows. Parenting the widget there makes it survive "Show desktop" without
 //! turning it into a global topmost overlay.
+//!
+//! All Win32 window mutations are dispatched onto the Tauri/Win32 UI thread via
+//! `WebviewWindow::run_on_main_thread` to prevent cross-thread `SetParent` deadlocks.
 
 use std::sync::{Mutex, OnceLock};
+use tauri::WebviewWindow;
 
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
@@ -40,8 +44,18 @@ unsafe extern "system" fn find_desktop_worker(hwnd: HWND, param: LPARAM) -> BOOL
 fn desktop_host() -> Option<HWND> {
     let progman = unsafe { FindWindowW(w!("Progman"), None).ok()? };
 
-    // Ask Explorer to create the WorkerW desktop layer if it is not present.
+    // Ask Explorer to create the WorkerW desktop layer on both Win11 24H2+ (0xD, 0x1)
+    // and Windows 10 / earlier Windows 11 builds (0, 0).
     unsafe {
+        let _ = SendMessageTimeoutW(
+            progman,
+            DESKTOP_HOST_MESSAGE,
+            WPARAM(0xD),
+            LPARAM(0x1),
+            SMTO_NORMAL,
+            1000,
+            None,
+        );
         let _ = SendMessageTimeoutW(
             progman,
             DESKTOP_HOST_MESSAGE,
@@ -53,6 +67,7 @@ fn desktop_host() -> Option<HWND> {
         );
     }
 
+    // Windows 10 & Windows 11 <= 23H2: WorkerW sibling after SHELLDLL_DefView's parent.
     let mut worker = HWND::default();
     unsafe {
         let _ = EnumWindows(
@@ -60,12 +75,20 @@ fn desktop_host() -> Option<HWND> {
             LPARAM(&mut worker as *mut HWND as isize),
         );
     }
-
-    if worker.is_invalid() {
-        Some(progman)
-    } else {
-        Some(worker)
+    if !worker.is_invalid() {
+        return Some(worker);
     }
+
+    // Windows 11 24H2+: raised WorkerW child directly beneath Progman.
+    if let Ok(child_worker) =
+        unsafe { FindWindowExW(Some(progman), None, w!("WorkerW"), None) }
+    {
+        if !child_worker.is_invalid() {
+            return Some(child_worker);
+        }
+    }
+
+    Some(progman)
 }
 
 fn desktop_child_style(style: isize) -> isize {
@@ -93,6 +116,44 @@ fn position_and_refresh(hwnd: HWND, position: POINT) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+/// Dispatch desktop mode update onto the Win32 UI thread owning `window`.
+pub async fn set_desktop_mode_window(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
+    let win = window.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    window
+        .run_on_main_thread(move || {
+            let res = win
+                .hwnd()
+                .map_err(|e| e.to_string())
+                .and_then(|hwnd| set_desktop_mode(HWND(hwnd.0), enabled));
+            let _ = tx.send(res);
+        })
+        .map_err(|error| error.to_string())?;
+    rx.await
+        .map_err(|_| "windows desktop mode channel closed".to_string())?
+}
+
+/// Dispatch physical screen positioning onto the Win32 UI thread owning `window`.
+pub async fn set_screen_position_window(
+    window: &WebviewWindow,
+    x: i32,
+    y: i32,
+) -> Result<(), String> {
+    let win = window.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    window
+        .run_on_main_thread(move || {
+            let res = win
+                .hwnd()
+                .map_err(|e| e.to_string())
+                .and_then(|hwnd| set_screen_position(HWND(hwnd.0), x, y));
+            let _ = tx.send(res);
+        })
+        .map_err(|error| error.to_string())?;
+    rx.await
+        .map_err(|_| "windows position channel closed".to_string())?
+}
+
 /// Accept physical screen coordinates for both top-level and desktop child windows.
 pub fn set_screen_position(hwnd: HWND, x: i32, y: i32) -> Result<(), String> {
     let mut position = POINT { x, y };
@@ -116,11 +177,18 @@ fn restore_top_level(hwnd: HWND, style: isize, position: POINT) -> Result<(), St
 pub fn set_desktop_mode(hwnd: HWND, enabled: bool) -> Result<(), String> {
     let mut saved_style = original_style()
         .lock()
-        .map_err(|_| "desktop window style lock is poisoned".to_string())?;
+        .unwrap_or_else(|e| e.into_inner());
 
     if enabled {
-        let screen_rect = window_rect(hwnd)?;
         let host = desktop_host().ok_or_else(|| "Windows desktop host not found".to_string())?;
+
+        // Idempotent when already attached to the active desktop host.
+        if saved_style.is_some() && matches!(unsafe { GetParent(hwnd) }, Ok(parent) if parent == host)
+        {
+            return Ok(());
+        }
+
+        let screen_rect = window_rect(hwnd)?;
         let screen_position = POINT {
             x: screen_rect.left,
             y: screen_rect.top,
@@ -131,8 +199,8 @@ pub fn set_desktop_mode(hwnd: HWND, enabled: bool) -> Result<(), String> {
         }
 
         let current_style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
-        let original_style = saved_style.unwrap_or(current_style);
-        *saved_style = Some(original_style);
+        let orig = saved_style.unwrap_or(current_style);
+        *saved_style = Some(orig);
         let child_style = desktop_child_style(current_style);
         unsafe {
             SetWindowLongPtrW(hwnd, GWL_STYLE, child_style);
@@ -144,19 +212,19 @@ pub fn set_desktop_mode(hwnd: HWND, enabled: bool) -> Result<(), String> {
         let actual_parent = match unsafe { GetParent(hwnd) } {
             Ok(parent) => parent,
             Err(error) => {
-                let _ = restore_top_level(hwnd, original_style, screen_position);
+                let _ = restore_top_level(hwnd, orig, screen_position);
                 *saved_style = None;
                 return Err(error.to_string());
             }
         };
         if actual_parent != host {
-            let _ = restore_top_level(hwnd, original_style, screen_position);
+            let _ = restore_top_level(hwnd, orig, screen_position);
             *saved_style = None;
             return Err("failed to attach window to the Windows desktop host".to_string());
         }
 
         if let Err(error) = position_and_refresh(hwnd, desktop_position) {
-            let _ = restore_top_level(hwnd, original_style, screen_position);
+            let _ = restore_top_level(hwnd, orig, screen_position);
             *saved_style = None;
             return Err(error);
         }
@@ -171,6 +239,9 @@ pub fn set_desktop_mode(hwnd: HWND, enabled: bool) -> Result<(), String> {
             return Err("failed to detach window from the Windows desktop host".to_string());
         }
         unsafe { SetWindowLongPtrW(hwnd, GWL_STYLE, style) };
+        // Clear saved style as soon as detachment and style restoration succeed so a
+        // subsequent SetWindowPos error never leaves stale desktop-mode state behind.
+        *saved_style = None;
         position_and_refresh(
             hwnd,
             POINT {
@@ -178,7 +249,6 @@ pub fn set_desktop_mode(hwnd: HWND, enabled: bool) -> Result<(), String> {
                 y: screen_rect.top,
             },
         )?;
-        *saved_style = None;
         Ok(())
     } else {
         Ok(())
