@@ -95,6 +95,7 @@ pub fn parse_endpoint(input: &str) -> Result<PeerEndpoint> {
         || u.path() != "/"
         || u.query().is_some()
         || u.fragment().is_some()
+        || u.port() == Some(0)
     {
         return Err("仅支持局域网 HTTP 地址或 iroh:// 跨网地址".into());
     }
@@ -116,7 +117,9 @@ pub fn parse_endpoint(input: &str) -> Result<PeerEndpoint> {
     if !allowed {
         return Err("仅允许局域网或虚拟局域网地址".into());
     }
-    Ok(PeerEndpoint::Http(trimmed.trim_end_matches('/').to_owned()))
+    Ok(PeerEndpoint::Http(
+        u.as_str().trim_end_matches('/').to_owned(),
+    ))
 }
 
 fn parse_iroh_endpoint(input: &str) -> Result<PeerEndpoint> {
@@ -224,7 +227,15 @@ impl Transport for HttpTransport {
             } else {
                 self.client.get(format!("{url}{path}"))
             };
-            let mut r = request.send().await.map_err(|e| format!("{e:?}"))?;
+            let mut r = request.send().await.map_err(|e| {
+                if e.is_timeout() {
+                    "连接局域网设备超时".to_string()
+                } else if e.is_connect() {
+                    "无法连接到局域网设备".to_string()
+                } else {
+                    "局域网设备通信失败".to_string()
+                }
+            })?;
             if !r.status().is_success() {
                 return Err(format!("设备请求失败 ({})", r.status()));
             }

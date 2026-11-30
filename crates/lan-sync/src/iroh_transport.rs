@@ -164,11 +164,18 @@ impl IrohTransport {
         }
     }
 
+    pub async fn close(&self) {
+        self.connections.lock().await.clear();
+        self.endpoint.close().await;
+    }
+
     pub fn close_in_background(&self) {
         let ep = self.endpoint.clone();
-        tokio::spawn(async move {
-            ep.close().await;
-        });
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                ep.close().await;
+            });
+        }
     }
 
     pub fn spawn_server(
@@ -178,26 +185,32 @@ impl IrohTransport {
     ) -> JoinHandle<()> {
         let ep = self.endpoint.clone();
         tokio::spawn(async move {
+            let mut active = tokio::task::JoinSet::new();
             while let Some(incoming) = ep.accept().await {
+                while active.try_join_next().is_some() {}
                 let permits = permits.clone();
                 let handler = handler.clone();
-                tokio::spawn(async move {
+                active.spawn(async move {
                     let Ok(conn) = incoming.await else {
                         return;
                     };
                     let remote_id = conn.remote_id();
+                    let mut streams = tokio::task::JoinSet::new();
                     loop {
+                        while streams.try_join_next().is_some() {}
                         let Ok((send, recv)) = conn.accept_bi().await else {
                             break;
                         };
                         let permits = permits.clone();
                         let handler = handler.clone();
-                        tokio::spawn(async move {
+                        streams.spawn(async move {
                             handle_stream(remote_id, send, recv, permits, handler).await;
                         });
                     }
+                    streams.abort_all();
                 });
             }
+            active.abort_all();
         })
     }
 
@@ -209,11 +222,9 @@ impl IrohTransport {
     ) -> Result<Connection> {
         {
             let mut guard = self.connections.lock().await;
+            guard.retain(|_, conn| conn.close_reason().is_none());
             if let Some(conn) = guard.get(&id) {
-                if conn.close_reason().is_none() {
-                    return Ok(conn.clone());
-                }
-                guard.remove(&id);
+                return Ok(conn.clone());
             }
         }
         let mut addr = EndpointAddr::new(id);
