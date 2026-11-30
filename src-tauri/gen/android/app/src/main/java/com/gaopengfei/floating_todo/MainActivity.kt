@@ -7,21 +7,56 @@ import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
+import java.lang.ref.WeakReference
+import kotlin.math.roundToInt
 
 class MainActivity : TauriActivity() {
+  override val handleBackNavigation: Boolean = false
+
   private var multicastLock: WifiManager.MulticastLock? = null
-  private var pendingDeepLink: String? = null
+  private var fallbackDeepLink: String? = null
   private var webViewRef: WebView? = null
-  private var lastKeyboardInsetCssPx: Int = -1
+
+  private var lastSafeTop = -1
+  private var lastSafeRight = -1
+  private var lastSafeBottom = -1
+  private var lastSafeLeft = -1
+  private var lastKeyboardInsetCssPx = -1
+
+  private val backPressedCallback = object : OnBackPressedCallback(true) {
+    override fun handleOnBackPressed() {
+      val wv = webViewRef
+      if (wv == null) {
+        delegateBackToSystem()
+        return
+      }
+      wv.evaluateJavascript(
+        "(function(){try{return !!(window.__floatingTodoHandleBack&&window.__floatingTodoHandleBack());}catch(_){return false;}})()"
+      ) { result ->
+        if (result?.trim() != "true") {
+          if (wv.canGoBack()) {
+            wv.goBack()
+          } else {
+            delegateBackToSystem()
+          }
+        }
+      }
+    }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    captureDeepLink(intent)
+    activeActivityRef = WeakReference(this)
+    WidgetBridge.initBridge(applicationContext)
+    onBackPressedDispatcher.addCallback(this, backPressedCallback)
+    handleIncomingDeepLink(intent)
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -36,79 +71,198 @@ class MainActivity : TauriActivity() {
       textZoom = 100
     }
 
-    // Match WebView backing color to crisp white / deep black to avoid gray flashes.
-    val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    val bgColor = if (isNight) Color.BLACK else Color.WHITE
-    webView.setBackgroundColor(bgColor)
-    window.decorView.setBackgroundColor(bgColor)
+    // Ensure full-bleed WebView; safe-area insets are forwarded to CSS variables
+    // so Android matches iOS edge-to-edge behavior and custom backgrounds extend under bars.
+    webView.setPadding(0, 0, 0, 0)
+    applyNativeTheme(WidgetBridge.lastTheme, WidgetBridge.lastCustomBg)
 
-    // Apply only system bars and display cutout insets to the WebView padding so the page
-    // itself stays fixed in place when the IME opens; forward the IME height to JS so only
-    // the active composer is lifted above the keyboard.
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
       val bars = insets.getInsets(
         WindowInsetsCompat.Type.systemBars() or
           WindowInsetsCompat.Type.displayCutout()
       )
-      view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-      val imeBottomPx = maxOf(0, ime.bottom - bars.bottom)
       val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
-      val imeBottomCssPx = (imeBottomPx / density).toInt()
-      if (imeBottomCssPx != lastKeyboardInsetCssPx) {
+
+      val safeTop = (bars.top / density).roundToInt()
+      val safeRight = (bars.right / density).roundToInt()
+      val safeBottom = (bars.bottom / density).roundToInt()
+      val safeLeft = (bars.left / density).roundToInt()
+      val imeBottomPx = maxOf(0, ime.bottom - bars.bottom)
+      val imeBottomCssPx = (imeBottomPx / density).roundToInt()
+
+      val changed = safeTop != lastSafeTop ||
+        safeRight != lastSafeRight ||
+        safeBottom != lastSafeBottom ||
+        safeLeft != lastSafeLeft ||
+        imeBottomCssPx != lastKeyboardInsetCssPx
+
+      if (changed) {
+        lastSafeTop = safeTop
+        lastSafeRight = safeRight
+        lastSafeBottom = safeBottom
+        lastSafeLeft = safeLeft
         lastKeyboardInsetCssPx = imeBottomCssPx
-        view.post {
-          webView.evaluateJavascript(
-            "window.__nativeKeyboardInset=$imeBottomCssPx;window.dispatchEvent(new CustomEvent('floatingtodo-keyboard-inset',{detail:$imeBottomCssPx}));",
-            null
-          )
-        }
+        pushInsetsToWebView(webView)
       }
       insets
     }
     ViewCompat.requestApplyInsets(webView)
 
-    flushPendingDeepLink()
+    // Re-push cached insets after initial page load completes in case the first
+    // WindowInsets dispatch fired while the WebView was still on about:blank.
+    webView.postDelayed({ pushInsetsToWebView(webView) }, 250L)
+    webView.postDelayed({ pushInsetsToWebView(webView) }, 900L)
+
+    flushFallbackDeepLink()
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    applyNativeTheme(WidgetBridge.lastTheme, WidgetBridge.lastCustomBg)
+    webViewRef?.let { ViewCompat.requestApplyInsets(it) }
   }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    captureDeepLink(intent)
-    flushPendingDeepLink()
+    handleIncomingDeepLink(intent)
   }
 
   override fun onResume() {
     super.onResume()
+    activeActivityRef = WeakReference(this)
     acquireMulticastLock()
-    flushPendingDeepLink()
+    applyNativeTheme(WidgetBridge.lastTheme, WidgetBridge.lastCustomBg)
+    webViewRef?.let { wv ->
+      ViewCompat.requestApplyInsets(wv)
+      pushInsetsToWebView(wv)
+    }
+    flushFallbackDeepLink()
   }
 
   override fun onPause() {
     releaseMulticastLock()
-    TodoWidgetProvider.requestRefresh(this)
+    WidgetBridge.notifyWidgets(this)
     super.onPause()
   }
 
-  private fun captureDeepLink(intent: Intent?) {
-    val uri = intent?.data ?: return
-    if (uri.scheme == "floatingtodo") {
-      pendingDeepLink = uri.toString()
+  override fun onDestroy() {
+    releaseMulticastLock()
+    multicastLock = null
+    webViewRef = null
+    if (activeActivityRef?.get() === this) {
+      activeActivityRef = null
+    }
+    super.onDestroy()
+  }
+
+  internal fun applyNativeTheme(theme: String, customBg: String) {
+    val systemDark =
+      (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val isDark = when (theme.lowercase()) {
+      "dark" -> true
+      "light" -> false
+      else -> systemDark
+    }
+    val parsedBg = parseColorOrNull(customBg)
+    val bgColor = parsedBg ?: if (isDark) Color.BLACK else Color.WHITE
+    val useLightBars = if (parsedBg != null) {
+      val luminance =
+        (0.299 * Color.red(parsedBg) + 0.587 * Color.green(parsedBg) + 0.114 * Color.blue(parsedBg)) / 255.0
+      luminance >= 0.55
+    } else {
+      !isDark
+    }
+
+    webViewRef?.setBackgroundColor(bgColor)
+    window.decorView.setBackgroundColor(bgColor)
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+      isAppearanceLightStatusBars = useLightBars
+      isAppearanceLightNavigationBars = useLightBars
     }
   }
 
-  private fun flushPendingDeepLink() {
-    val url = pendingDeepLink ?: return
+  internal fun dispatchStorageChanged() {
     val wv = webViewRef ?: return
-    pendingDeepLink = null
-    val quoted = JSONObject.quote(url)
     wv.post {
       wv.evaluateJavascript(
-        "window.dispatchEvent(new CustomEvent('floatingtodo-deep-link', { detail: $quoted }));",
+        "window.dispatchEvent(new Event('floatingtodo-storage-changed'));",
         null
       )
     }
+  }
+
+  private fun delegateBackToSystem() {
+    if (isFinishing || isDestroyed) return
+    backPressedCallback.isEnabled = false
+    onBackPressedDispatcher.onBackPressed()
+    if (!isFinishing && !isDestroyed) {
+      backPressedCallback.isEnabled = true
+    }
+  }
+
+  private fun pushInsetsToWebView(webView: WebView) {
+    if (lastSafeTop < 0 || lastKeyboardInsetCssPx < 0) return
+    val js = "(function(){" +
+      "var r=document.documentElement;" +
+      "if(r){" +
+      "r.style.setProperty('--native-safe-area-top','${lastSafeTop}px');" +
+      "r.style.setProperty('--native-safe-area-right','${lastSafeRight}px');" +
+      "r.style.setProperty('--native-safe-area-bottom','${lastSafeBottom}px');" +
+      "r.style.setProperty('--native-safe-area-left','${lastSafeLeft}px');" +
+      "}" +
+      "window.__nativeKeyboardInset=$lastKeyboardInsetCssPx;" +
+      "window.dispatchEvent(new CustomEvent('floatingtodo-keyboard-inset',{detail:$lastKeyboardInsetCssPx}));" +
+      "})();"
+    webView.post {
+      webView.evaluateJavascript(js, null)
+    }
+  }
+
+  private fun handleIncomingDeepLink(intent: Intent?) {
+    val uri = intent?.data ?: return
+    if (uri.scheme != "floatingtodo") return
+    val url = uri.toString()
+    // Route through Rust PendingDeepLinks (same cold-start buffer as iOS/macOS).
+    if (!WidgetBridge.enqueueDeepLink(this, url)) {
+      fallbackDeepLink = url
+      flushFallbackDeepLink()
+    }
+  }
+
+  private fun flushFallbackDeepLink() {
+    val url = fallbackDeepLink ?: return
+    val wv = webViewRef ?: return
+    fallbackDeepLink = null
+    val quoted = JSONObject.quote(url)
+    wv.post {
+      wv.evaluateJavascript(
+        "(function(){window.__pendingDeepLinks=window.__pendingDeepLinks||[];window.__pendingDeepLinks.push($quoted);window.dispatchEvent(new CustomEvent('floatingtodo-deep-link',{detail:$quoted}));})();",
+        null
+      )
+    }
+  }
+
+  private fun parseColorOrNull(raw: String): Int? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("#")) {
+      return try {
+        Color.parseColor(trimmed)
+      } catch (_: IllegalArgumentException) {
+        null
+      }
+    }
+    val parts = trimmed.split(",")
+    if (parts.size == 3) {
+      val r = parts[0].trim().toIntOrNull()?.coerceIn(0, 255) ?: return null
+      val g = parts[1].trim().toIntOrNull()?.coerceIn(0, 255) ?: return null
+      val b = parts[2].trim().toIntOrNull()?.coerceIn(0, 255) ?: return null
+      return Color.rgb(r, g, b)
+    }
+    return null
   }
 
   private fun acquireMulticastLock() {
@@ -131,5 +285,20 @@ class MainActivity : TauriActivity() {
         multicastLock?.release()
       }
     } catch (_: Throwable) {}
+  }
+
+  companion object {
+    @Volatile
+    private var activeActivityRef: WeakReference<MainActivity>? = null
+
+    internal fun activeActivity(): MainActivity? = activeActivityRef?.get()
+
+    internal fun applyThemeIfActive(theme: String, customBg: String) {
+      activeActivityRef?.get()?.applyNativeTheme(theme, customBg)
+    }
+
+    internal fun notifyStorageChanged() {
+      activeActivityRef?.get()?.dispatchStorageChanged()
+    }
   }
 }

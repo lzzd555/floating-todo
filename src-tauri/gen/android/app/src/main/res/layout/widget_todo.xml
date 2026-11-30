@@ -19,7 +19,7 @@
         <LinearLayout
             android:id="@+id/widget_title_area"
             android:layout_width="0dp"
-            android:layout_height="34dp"
+            android:layout_height="36dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
             android:orientation="horizontal">
@@ -28,7 +28,7 @@
                 android:id="@+id/widget_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="今日待办"
+                android:text="@string/widget_title_today"
                 android:textColor="@color/widget_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -43,14 +43,15 @@
                 android:maxLines="1"
                 android:text="0"
                 android:textColor="@color/widget_text_secondary"
-                android:textSize="12sp" />
+                android:textSize="11.5sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/widget_refresh_btn"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="6dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
+            android:contentDescription="@string/widget_cd_refresh"
             android:gravity="center"
             android:text="↻"
             android:textColor="@color/widget_text_secondary"
@@ -58,9 +59,10 @@
 
         <TextView
             android:id="@+id/widget_add_btn"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:background="@drawable/widget_add_bg"
+            android:contentDescription="@string/widget_cd_add"
             android:gravity="center"
             android:text="+"
             android:textColor="@color/widget_accent_fg"
@@ -73,7 +75,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingTop="8dp"
-        android:text="今天没有待办，点击右上角 + 新建"
+        android:text="@string/widget_empty"
         android:textColor="@color/widget_text_secondary"
         android:textSize="12sp"
         android:visibility="gone" />
@@ -86,9 +88,10 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_check_0" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_title_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
-        <TextView android:id="@+id/widget_meta_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
+        <ImageView android:id="@+id/widget_check_0" android:layout_width="34dp" android:layout_height="34dp" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <ImageView android:id="@+id/widget_dot_0" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginEnd="6dp" android:contentDescription="@null" android:src="@drawable/widget_project_dot" android:visibility="gone" />
+        <TextView android:id="@+id/widget_title_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
+        <TextView android:id="@+id/widget_meta_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:ellipsize="end" android:maxLines="1" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -98,9 +101,10 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_check_1" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_title_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
-        <TextView android:id="@+id/widget_meta_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
+        <ImageView android:id="@+id/widget_check_1" android:layout_width="34dp" android:layout_height="34dp" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <ImageView android:id="@+id/widget_dot_1" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginEnd="6dp" android:contentDescription="@null" android:src="@drawable/widget_project_dot" android:visibility="gone" />
+        <TextView android:id="@+id/widget_title_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
+        <TextView android:id="@+id/widget_meta_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:ellipsize="end" android:maxLines="1" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -110,9 +114,10 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_check_2" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_title_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
-        <TextView android:id="@+id/widget_meta_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
+        <ImageView android:id="@+id/widget_check_2" android:layout_width="34dp" android:layout_height="34dp" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <ImageView android:id="@+id/widget_dot_2" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginEnd="6dp" android:contentDescription="@null" android:src="@drawable/widget_project_dot" android:visibility="gone" />
+        <TextView android:id="@+id/widget_title_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
+        <TextView android:id="@+id/widget_meta_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:ellipsize="end" android:maxLines="1" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -122,9 +127,10 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_check_3" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_title_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
-        <TextView android:id="@+id/widget_meta_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
+        <ImageView android:id="@+id/widget_check_3" android:layout_width="34dp" android:layout_height="34dp" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <ImageView android:id="@+id/widget_dot_3" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginEnd="6dp" android:contentDescription="@null" android:src="@drawable/widget_project_dot" android:visibility="gone" />
+        <TextView android:id="@+id/widget_title_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
+        <TextView android:id="@+id/widget_meta_3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:ellipsize="end" android:maxLines="1" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -134,19 +140,30 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_check_4" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_title_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
-        <TextView android:id="@+id/widget_meta_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
+        <ImageView android:id="@+id/widget_check_4" android:layout_width="34dp" android:layout_height="34dp" android:padding="8dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <ImageView android:id="@+id/widget_dot_4" android:layout_width="6dp" android:layout_height="6dp" android:layout_marginEnd="6dp" android:contentDescription="@null" android:src="@drawable/widget_project_dot" android:visibility="gone" />
+        <TextView android:id="@+id/widget_title_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="13sp" />
+        <TextView android:id="@+id/widget_meta_4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:ellipsize="end" android:maxLines="1" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 
     <!-- Daily habits section (Large widget) -->
+    <ImageView
+        android:id="@+id/widget_daily_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="4dp"
+        android:background="@color/widget_divider"
+        android:contentDescription="@null"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/widget_daily_header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingTop="8dp"
+        android:paddingTop="2dp"
         android:paddingBottom="2dp"
-        android:text="每日打卡"
+        android:text="@string/widget_daily_header"
         android:textColor="@color/widget_text_secondary"
         android:textSize="11sp"
         android:textStyle="bold"
@@ -159,8 +176,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_daily_check_0" android:layout_width="34dp" android:layout_height="32dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_daily_title_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="12.5sp" />
+        <ImageView android:id="@+id/widget_daily_check_0" android:layout_width="34dp" android:layout_height="32dp" android:padding="7dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <TextView android:id="@+id/widget_daily_title_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="12.5sp" />
         <TextView android:id="@+id/widget_daily_streak_0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 
@@ -171,8 +188,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_daily_check_1" android:layout_width="34dp" android:layout_height="32dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_daily_title_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="12.5sp" />
+        <ImageView android:id="@+id/widget_daily_check_1" android:layout_width="34dp" android:layout_height="32dp" android:padding="7dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <TextView android:id="@+id/widget_daily_title_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="12.5sp" />
         <TextView android:id="@+id/widget_daily_streak_1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 
@@ -183,8 +200,8 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
-        <TextView android:id="@+id/widget_daily_check_2" android:layout_width="34dp" android:layout_height="32dp" android:gravity="center" android:text="○" android:textColor="@color/widget_accent" android:textSize="16sp" />
-        <TextView android:id="@+id/widget_daily_title_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="12.5sp" />
+        <ImageView android:id="@+id/widget_daily_check_2" android:layout_width="34dp" android:layout_height="32dp" android:padding="7dp" android:scaleType="fitCenter" android:src="@drawable/ic_widget_check_open" />
+        <TextView android:id="@+id/widget_daily_title_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:ellipsize="end" android:gravity="center_vertical" android:maxLines="1" android:textColor="@color/widget_text_primary" android:textSize="12.5sp" />
         <TextView android:id="@+id/widget_daily_streak_2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp" android:textColor="@color/widget_text_secondary" android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

@@ -1,5 +1,25 @@
 <resources>
-    <string name="app_name">floating todo</string>
-    <string name="main_activity_title">floating todo</string>
+    <string name="app_name">悬浮待办</string>
+    <string name="main_activity_title">悬浮待办</string>
     <string name="widget_description">快速查看今日待办与每日打卡，支持桌面原地勾选完成和一键快速新建。</string>
+    <string name="widget_title_today">今日待办</string>
+    <string name="widget_title_recent">近期待办</string>
+    <string name="widget_count_open">%1$d 件待办</string>
+    <string name="widget_count_mixed">%1$d 待办 · %2$d 已完成</string>
+    <string name="widget_count_recent">今日已清空 · 近期 %1$d 件</string>
+    <string name="widget_status_uninitialized">未初始化</string>
+    <string name="widget_status_error">加载失败</string>
+    <string name="widget_empty">今天没有待办，点击右上角 + 新建</string>
+    <string name="widget_uninitialized">请先打开悬浮待办以初始化数据</string>
+    <string name="widget_load_error">读取待办失败，点右上角 ↻ 重试或打开主应用</string>
+    <string name="widget_daily_header">每日打卡</string>
+    <string name="widget_day_tomorrow">明天</string>
+    <string name="widget_day_after_tomorrow">后天</string>
+    <string name="widget_cd_refresh">刷新待办列表</string>
+    <string name="widget_cd_add">快速新建待办</string>
+    <string name="widget_cd_mark_done">标记完成：%1$s</string>
+    <string name="widget_cd_mark_open">标记未完成：%1$s</string>
+    <string name="widget_toast_refreshed">已刷新（%1$d 件待办）</string>
+    <string name="widget_toast_refresh_failed">刷新失败，请先打开主应用</string>
+    <string name="share_backup_title">导出待办备份</string>
 </resources>
