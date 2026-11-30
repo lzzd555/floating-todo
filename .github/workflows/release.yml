@@ -51,7 +51,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: "floating todo ${{ github.ref_name }}"
           releaseBody: "下载下方对应平台安装包。macOS 首次打开若提示「已损坏」或「身份不明的开发者」，请见 README 的安装说明。Windows 首次运行若被 SmartScreen 拦截，点「更多信息 → 仍要运行」即可。"
           releaseDraft: true
@@ -93,15 +93,15 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android NDK and Build Tools
+      - name: Install Android SDK, NDK, and Build Tools
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "ndk;27.2.12479018" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-36" "ndk;27.2.12479018" "build-tools;36.0.0"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-  
+
       - name: Install Rust Android target
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -110,46 +110,59 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Initialize Android project and network permissions
+      - name: Verify committed Android project
         run: |
-          npm run tauri -- android init --ci
-          MANIFEST="src-tauri/gen/android/app/src/main/AndroidManifest.xml"
-          python3 -c '
-          from pathlib import Path
-          p = Path("'"$MANIFEST"'")
-          text = p.read_text(encoding="utf-8")
-          needle = "<uses-permission android:name=\"android.permission.INTERNET\" />"
-          extra = "\n    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />\n    <uses-permission android:name=\"android.permission.ACCESS_WIFI_STATE\" />\n    <uses-permission android:name=\"android.permission.CHANGE_WIFI_MULTICAST_STATE\" />"
-          if "ACCESS_NETWORK_STATE" not in text and needle in text:
-              p.write_text(text.replace(needle, needle + extra, 1), encoding="utf-8")
-          '
+          test -f src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          test -f src-tauri/gen/android/app/src/main/java/com/gaopengfei/floating_todo/MainActivity.kt
 
       - name: Build Android ARM64 APK
         run: npm run tauri -- android build --apk --target aarch64
 
       - name: Sign and stage Android APK
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-{0}', github.sha) }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           mkdir -p dist-mobile
-          RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk/arm64/release -maxdepth 1 -name "*.apk" 2>/dev/null | sort | head -n 1 || true)
+          if [ -z "$RAW_APK" ]; then
+            RAW_APK=$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -maxdepth 1 -name "*.apk" 2>/dev/null | sort | head -n 1 || true)
+          fi
           test -n "$RAW_APK"
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           ALIGNED="dist-mobile/aligned.apk"
           OUT_APK="dist-mobile/floating-todo_${TAG}_android-arm64.apk"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED"
-          keytool -genkeypair -v \
-            -keystore dist-mobile/release.keystore \
-            -alias floating-todo \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass android -keypass android \
-            -dname "CN=floating-todo,OU=Release,O=floating-todo,L=Local,ST=Local,C=CN"
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > dist-mobile/release.keystore
+            KS_PASS="${ANDROID_KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD secret is required when ANDROID_KEYSTORE_BASE64 is set}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:?ANDROID_KEY_ALIAS secret is required when ANDROID_KEYSTORE_BASE64 is set}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$KS_PASS}"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; generating ephemeral signing key (Android in-place upgrades will require reinstall)."
+            KS_PASS="android"
+            KEY_ALIAS="floating-todo"
+            KEY_PASS="android"
+            keytool -genkeypair -v \
+              -keystore dist-mobile/release.keystore \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=floating-todo,OU=Release,O=floating-todo,L=Local,ST=Local,C=CN"
+          fi
+
           "$BUILD_TOOLS/apksigner" sign \
             --ks dist-mobile/release.keystore \
-            --ks-key-alias floating-todo \
-            --ks-pass pass:android \
-            --key-pass pass:android \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
             --out "$OUT_APK" "$ALIGNED"
+          "$BUILD_TOOLS/apksigner" verify --verbose "$OUT_APK"
           rm -f "$ALIGNED" dist-mobile/release.keystore dist-mobile/*.idsig
           ls -lh "$OUT_APK"
 
@@ -179,34 +192,42 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Initialize iOS project
+      - name: Sync iOS versions from tauri.conf.json
         run: |
-          npm run tauri -- ios init --ci
-          PLIST="src-tauri/gen/apple/floating-todo_iOS/Info.plist"
-          if [ -f "$PLIST" ]; then
-            /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 用于发现并同步局域网内的待办设备" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :NSBonjourServices array" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :NSBonjourServices:0 string _floatingtodo._tcp" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest dict" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes bool true" "$PLIST" 2>/dev/null || \
-              /usr/libexec/PlistBuddy -c "Set :UIApplicationSceneManifest:UIApplicationSupportsMultipleScenes true" "$PLIST"
-            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations dict" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication array" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0 dict" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneConfigurationName string Default Configuration" "$PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleApplication:0:UISceneDelegateClassName string FloatingTodoSceneDelegate" "$PLIST" 2>/dev/null || true
-          fi
-          WIDGET_PLIST="src-tauri/gen/apple/TodoWidget/Info.plist"
-          if [ -f "$WIDGET_PLIST" ]; then
-            /usr/libexec/PlistBuddy -c "Add :NSExtension dict" "$WIDGET_PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :NSExtension:NSExtensionPointIdentifier string com.apple.widgetkit-extension" "$WIDGET_PLIST" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Add :NSExtension:NSExtensionAttributes dict" "$WIDGET_PLIST" 2>/dev/null || true
-          fi
+          python3 - <<'PY'
+          import json, plistlib, re
+          from pathlib import Path
+
+          conf = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          raw_ver = str(conf["version"]).strip()
+          m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z]*(\d+))?", raw_ver)
+          if not m:
+              raise SystemExit(f"Unsupported version format: {raw_ver}")
+          major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+          rc = int(m.group(4)) if m.group(4) is not None else 99
+          short_ver = f"{major}.{minor}.{patch}"
+          # Monotonic numeric build version: stable (rc=99) always sorts above prereleases.
+          build_ver = str(major * 1000000 + minor * 10000 + patch * 100 + min(rc, 99))
+
+          for rel in [
+              "src-tauri/gen/apple/floating-todo_iOS/Info.plist",
+              "src-tauri/gen/apple/TodoWidget/Info.plist",
+          ]:
+              p = Path(rel)
+              with p.open("rb") as f:
+                  data = plistlib.load(f)
+              data["CFBundleShortVersionString"] = short_ver
+              data["CFBundleVersion"] = build_ver
+              with p.open("wb") as f:
+                  plistlib.dump(data, f, sort_keys=True)
+              print(f"Updated {rel}: short={short_ver} build={build_ver}")
+          PY
 
       - name: Build unsigned iOS IPA
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-{0}', github.sha) }}
         run: |
+          set -euo pipefail
           npm run tauri -- ios build --ci --no-sign
           mkdir -p dist-mobile
           OUT_IPA="$PWD/dist-mobile/floating-todo_${TAG}_ios-unsigned.ipa"
@@ -221,6 +242,7 @@ jobs:
             cp -R "$APP_DIR" "$TMP_DIR/Payload/"
           fi
           APP_BUNDLE=$(find "$TMP_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+          test -n "$APP_BUNDLE"
           EXT_BUNDLE="$APP_BUNDLE/PlugIns/TodoWidgetExtension.appex"
           plutil -convert xml1 "$APP_BUNDLE/Info.plist"
           chmod 644 "$APP_BUNDLE/Info.plist"
@@ -241,6 +263,7 @@ jobs:
           retention-days: 7
 
   publish:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [release, release-android, release-ios]
     runs-on: ubuntu-latest
     permissions:
@@ -278,7 +301,7 @@ jobs:
             -p '*_aarch64.dmg' -p '*_x64.dmg' -p '*_x64-setup.exe' -p '*_arm64-setup.exe' \
             -D manifest-assets || true
           python3 - "$tag" "${{ github.repository }}" <<'PY'
-          import hashlib, json, os, sys
+          import hashlib, json, sys
           from pathlib import Path
 
           tag, repo = sys.argv[1], sys.argv[2]

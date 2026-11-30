@@ -37,6 +37,70 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --manifest-path crates/lan-sync/Cargo.toml --locked
 
+  native-macos-ios:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - name: Rust desktop lib tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+      - name: Rust iOS library check
+        run: cargo check --manifest-path src-tauri/Cargo.toml --lib --target aarch64-apple-ios-sim --locked
+      - name: Swift iOS app bridge typecheck
+        run: |
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun swiftc -typecheck -sdk "$SDK" -target arm64-apple-ios15.0-simulator \
+            src-tauri/gen/apple/Sources/Shared/AppGroupResolver.swift \
+            src-tauri/gen/apple/Sources/floating-todo/IosBridge.swift
+      - name: Swift iOS WidgetKit extension typecheck
+        run: |
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun swiftc -typecheck -application-extension -sdk "$SDK" -target arm64-apple-ios15.0-simulator \
+            src-tauri/gen/apple/Sources/Shared/AppGroupResolver.swift \
+            src-tauri/gen/apple/TodoWidget/TodoWidgetDate.swift \
+            src-tauri/gen/apple/TodoWidget/TodoWidgetProjector.swift \
+            src-tauri/gen/apple/TodoWidget/TodoWidgetStore.swift \
+            src-tauri/gen/apple/TodoWidget/TodoWidget.swift
+
+  native-android:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Android SDK platform 36 and NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-36" "ndk;27.2.12479018" "build-tools;36.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Check Rust Android JNI and generate Tauri Gradle files
+        run: |
+          mkdir -p src-tauri/gen/android/app/src/main/java/com/gaopengfei/floating_todo/generated
+          export TAURI_ANDROID_PROJECT_PATH="$PWD/src-tauri/gen/android"
+          export WRY_ANDROID_KOTLIN_FILES_OUT_DIR="$PWD/src-tauri/gen/android/app/src/main/java/com/gaopengfei/floating_todo/generated"
+          export WRY_ANDROID_PACKAGE="com.gaopengfei.floating_todo"
+          export WRY_ANDROID_LIBRARY="floating_todo_lib"
+          export CC_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          cargo check --manifest-path src-tauri/Cargo.toml --lib --target aarch64-linux-android --locked
+      - name: Check Android Kotlin and resources
+        run: |
+          chmod +x src-tauri/gen/android/gradlew
+          (cd src-tauri/gen/android && ./gradlew :app:compileArm64DebugKotlin --no-daemon)
+
   native-windows:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
@@ -53,7 +117,7 @@ jobs:
       - run: npm run tauri -- build --debug --no-bundle
       - run: ./tests/native-smoke.ps1 -Executable src-tauri/target/debug/floating-todo.exe
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.platform == 'windows-latest'
         with:
           name: windows-native-smoke
           path: test-results/native/
