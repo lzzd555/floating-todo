@@ -1,6 +1,5 @@
 export const PANEL_MIN = { width: 220, height: 180 };
 export const PANEL_DEFAULT = { width: 340, height: 560 };
-export const PANEL_MAX = { width: 460, height: 760 };
 // Sizes include the 12px transparent shadow gutter on each edge.
 export const BAR_SIZE = { width: 160, height: 60 };
 export const CAPTURE_SIZE = { width: 340, height: 242 };

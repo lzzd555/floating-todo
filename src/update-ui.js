@@ -32,23 +32,35 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
   let progress = null;
   let error = '';
   let notifiedVersion = '';
-  let timer;
+  let delayTimer = null;
+  let pollInterval = null;
   const panels = new Set();
 
   function refresh() {
     document.body.classList.toggle('update-available', !!result?.version);
     for (const panel of panels) {
-      if (!panel.isConnected) { panels.delete(panel); continue; }
-      panel.querySelector('[data-installed-version]').textContent = installedVersion || (
-        !invoke ? '仅桌面应用可用' : versionError ? '读取失败，请重新打开设置' : '读取中…');
-      panel.querySelector('[data-update-status]').textContent = installing
-        ? formatProgress(progress)
-        : pending
-          ? '正在检查更新…'
-          : error || (
-            result?.version
-              ? `发现新版本 ${result.version}`
-              : result ? '暂无更新' : '启动时及每 6 小时自动检查');
+      if (!panel.isConnected) {
+        panels.delete(panel);
+        continue;
+      }
+      const versionEl = panel.querySelector('[data-installed-version]');
+      if (versionEl) {
+        versionEl.textContent = installedVersion || (
+          !invoke ? '仅桌面应用可用' : versionError ? '读取失败，请重新打开设置' : '读取中…'
+        );
+      }
+      const statusEl = panel.querySelector('[data-update-status]');
+      if (statusEl) {
+        statusEl.textContent = installing
+          ? formatProgress(progress)
+          : pending
+            ? '正在检查更新…'
+            : error || (
+              result?.version
+                ? `发现新版本 ${result.version}`
+                : result ? '暂无更新' : '启动时及每 6 小时自动检查'
+            );
+      }
 
       const progressWrap = panel.querySelector('[data-update-progress]');
       const progressBar = panel.querySelector('[data-update-progress-bar]');
@@ -75,28 +87,46 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
         installBtn.disabled = !!installing || !!pending || !invoke;
         installBtn.textContent = installing ? '正在更新…' : '立即更新';
       }
-      panel.querySelector('[data-update-check]').disabled = !!pending || !!installing || !invoke;
-      panel.querySelector('[data-update-open]').textContent =
-        result?.version && !result?.canInstall ? '前往下载新版' : '查看 Releases';
+      const checkBtn = panel.querySelector('[data-update-check]');
+      if (checkBtn) checkBtn.disabled = !!pending || !!installing || !invoke;
+      const openBtn = panel.querySelector('[data-update-open]');
+      if (openBtn) {
+        openBtn.textContent = result?.version && !result?.canInstall ? '前往下载新版' : '查看 Releases';
+      }
     }
   }
 
   function check() {
     if (installing) return installing;
     if (pending) return pending;
-    if (!invoke) { error = '请在桌面应用中检查更新'; refresh(); return Promise.resolve(); }
+    if (!invoke) {
+      error = '请在桌面应用中检查更新';
+      refresh();
+      return Promise.resolve();
+    }
     error = '';
-    pending = Promise.resolve().then(() => invoke('check_for_updates')).then(value => {
-      if (!value || typeof value.currentVersion !== 'string') throw new Error('更新信息不可用');
-      result = value;
-      if (result.version && result.version !== notifiedVersion) {
-        notifiedVersion = result.version;
-        const actionHint = result.canInstall ? '一键更新' : '下载';
-        notice(`发现新版本 ${result.version}，可在设置 → 应用更新中${actionHint}`);
-      }
-    }).catch(reason => {
-      error = `检查失败：${String(reason?.message || reason)}`;
-    }).finally(() => { pending = null; refresh(); });
+    pending = Promise.resolve()
+      .then(() => invoke('check_for_updates'))
+      .then((value) => {
+        if (!value || typeof value.currentVersion !== 'string') throw new Error('更新信息不可用');
+        if (!installedVersion && value.currentVersion) {
+          installedVersion = value.currentVersion;
+          versionError = false;
+        }
+        result = value;
+        if (result.version && result.version !== notifiedVersion) {
+          notifiedVersion = result.version;
+          const actionHint = result.canInstall ? '一键更新' : '下载';
+          notice(`发现新版本 ${result.version}，可在设置 → 应用更新中${actionHint}`);
+        }
+      })
+      .catch((reason) => {
+        error = `检查失败：${String(reason?.message || reason)}`;
+      })
+      .finally(() => {
+        pending = null;
+        refresh();
+      });
     refresh();
     return pending;
   }
@@ -116,7 +146,7 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
     installing = (async () => {
       if (typeof listen === 'function') {
         try {
-          unlisten = await listen('update-progress', event => {
+          unlisten = await listen('update-progress', (event) => {
             if (event?.payload) {
               progress = event.payload;
               refresh();
@@ -146,13 +176,17 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
   function loadInstalledVersion() {
     if (!invoke || installedVersion || versionRequest) return;
     versionError = false;
-    versionRequest = Promise.resolve().then(() => invoke('installed_version')).then(version => {
-      if (typeof version !== 'string' || !version) throw new Error('版本信息不可用');
-      installedVersion = version;
-    }).catch(() => { versionError = true; }).finally(() => {
-      versionRequest = null;
-      refresh();
-    });
+    versionRequest = Promise.resolve()
+      .then(() => invoke('installed_version'))
+      .then((version) => {
+        if (typeof version !== 'string' || !version) throw new Error('版本信息不可用');
+        installedVersion = version;
+      })
+      .catch(() => { versionError = true; })
+      .finally(() => {
+        versionRequest = null;
+        refresh();
+      });
   }
 
   function mount(panel) {
@@ -162,9 +196,9 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
       <div class="update-progress" data-update-progress hidden><div class="update-progress-bar" data-update-progress-bar></div></div>
       <p class="sync-help">更新来源：pisceskkk/floating-todo Releases</p>
       <div class="set-row update-actions">
-        <button class="data-btn update-install-btn" data-update-install hidden>立即更新</button>
-        <button class="data-btn" data-update-check>检查更新</button>
-        <button class="data-btn" data-update-open>查看 Releases</button>
+        <button type="button" class="data-btn update-install-btn" data-update-install hidden>立即更新</button>
+        <button type="button" class="data-btn" data-update-check>检查更新</button>
+        <button type="button" class="data-btn" data-update-open>查看 Releases</button>
       </div>`;
     panels.add(panel);
     loadInstalledVersion();
@@ -175,12 +209,23 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
   }
 
   return {
-    mount, check, install,
+    mount,
+    check,
+    install,
     start() {
-      if (!invoke || timer) return;
+      if (!invoke || delayTimer || pollInterval) return;
       // Give application startup and storage migration time to finish first.
-      timer = setTimeout(() => { check(); timer = setInterval(check, INTERVAL); }, 5000);
+      delayTimer = setTimeout(() => {
+        delayTimer = null;
+        check();
+        pollInterval = setInterval(check, INTERVAL);
+      }, 5000);
     },
-    stop() { clearTimeout(timer); clearInterval(timer); timer = null; },
+    stop() {
+      clearTimeout(delayTimer);
+      clearInterval(pollInterval);
+      delayTimer = null;
+      pollInterval = null;
+    },
   };
 }

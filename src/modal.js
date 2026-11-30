@@ -1,0 +1,146 @@
+/* Unified accessible modal/overlay manager with Escape handling,
+ * Tab focus trapping, focus restoration, and Android Back support. */
+import { esc } from './shared.js';
+
+const stack = [];
+let keyListenerAttached = false;
+
+function onGlobalKeydown(e) {
+  if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || !stack.length) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  closeTopModal();
+}
+
+function syncKeyListener() {
+  if (stack.length > 0 && !keyListenerAttached) {
+    document.addEventListener('keydown', onGlobalKeydown, true);
+    keyListenerAttached = true;
+  } else if (stack.length === 0 && keyListenerAttached) {
+    document.removeEventListener('keydown', onGlobalKeydown, true);
+    keyListenerAttached = false;
+  }
+}
+
+export function hasOpenModal() {
+  // Prune any overlays removed directly outside close().
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (!stack[i].overlay.isConnected) {
+      const [removed] = stack.splice(i, 1);
+      removed.cleanupOnly();
+    }
+  }
+  syncKeyListener();
+  return stack.length > 0;
+}
+
+export function closeTopModal() {
+  if (!hasOpenModal()) return false;
+  stack.at(-1).close();
+  return true;
+}
+
+export function closeAllModals({ excludeSelector = null, restoreFocus = false } = {}) {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (excludeSelector && stack[i].overlay.matches(excludeSelector)) continue;
+    stack[i].close({ restoreFocus });
+  }
+  // Clean up any unmanaged overlays as a safety net.
+  document.querySelectorAll('.overlay').forEach((el) => {
+    if (excludeSelector && el.matches(excludeSelector)) return;
+    el.remove();
+  });
+}
+
+export function openModal({
+  title,
+  bodyHtml = '',
+  overlayClass = 'overlay',
+  panelClass = 'settings',
+  headerClass = 'sheet-header',
+  back = null,
+  backLabel = '返回设置',
+  closeAttr = 'data-modal-close',
+  backAttr = 'data-modal-back',
+  closeBtnClass = 'icon-btn sm',
+  bodyWrapperAttr = '',
+  footerHtml = '',
+  exclusive = true,
+  autoFocus = true,
+  onClose = null,
+}) {
+  if (exclusive) closeAllModals({ restoreFocus: false });
+
+  const previousFocus = document.activeElement;
+  const overlay = document.createElement('div');
+  overlay.className = overlayClass;
+  const backButton = back
+    ? `<button type="button" class="${closeBtnClass}" ${backAttr} aria-label="${esc(backLabel)}">‹</button>`
+    : '';
+  const bodyContent = bodyWrapperAttr ? `<div ${bodyWrapperAttr}>${bodyHtml}</div>` : bodyHtml;
+  overlay.innerHTML = `<section class="${panelClass}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="${headerClass}">${backButton}<h2>${esc(title)}</h2><button type="button" class="${closeBtnClass}" ${closeAttr} aria-label="关闭">×</button></div>
+    ${bodyContent}
+    ${footerHtml}
+  </section>`;
+
+  let closed = false;
+  const closeSelector = `[${closeAttr}]`;
+  const backSelector = `[${backAttr}]`;
+
+  function cleanupOnly() {
+    if (closed) return;
+    closed = true;
+    try { onClose?.(); } catch { /* ignore */ }
+  }
+
+  function close({ restoreFocus = true } = {}) {
+    if (closed) return;
+    closed = true;
+    const idx = stack.indexOf(entry);
+    if (idx >= 0) stack.splice(idx, 1);
+    overlay.remove();
+    syncKeyListener();
+    try { onClose?.(); } catch { /* ignore */ }
+    if (restoreFocus && previousFocus?.isConnected && typeof previousFocus.focus === 'function') {
+      previousFocus.focus({ preventScroll: true });
+    }
+  }
+
+  const entry = { overlay, close, cleanupOnly };
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay || e.target.closest(closeSelector)) {
+      close();
+      return;
+    }
+    if (back && e.target.closest(backSelector)) {
+      close({ restoreFocus: false });
+      back();
+    }
+  });
+
+  overlay.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const focusables = [...overlay.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled && el.offsetParent !== null);
+    if (!focusables.length) return;
+    if (e.shiftKey && document.activeElement === focusables[0]) {
+      e.preventDefault();
+      focusables.at(-1)?.focus();
+    } else if (!e.shiftKey && document.activeElement === focusables.at(-1)) {
+      e.preventDefault();
+      focusables[0]?.focus();
+    }
+  });
+
+  document.body.appendChild(overlay);
+  stack.push(entry);
+  syncKeyListener();
+
+  if (autoFocus) {
+    overlay.querySelector('button, input, select, textarea')?.focus({ preventScroll: true });
+  }
+
+  return { overlay, close };
+}

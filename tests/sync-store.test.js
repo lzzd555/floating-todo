@@ -2,143 +2,258 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SyncStore } from '../src/sync-store.js';
 import { writeRevision, currentEntities, conflicts, dateInZone } from '../src/sync-model.js';
-const snapshot = () => ({ selectedDay: 'today', projects: [], tags: [], colorCounters: { projects: 0, tags: 0 }, itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] }, recurringItems: [], settings: {}, memo: { text: '', expanded: false }, lastActiveDate: dateInZone() });
-const task = id => ({ id, kind: 'one_off', title: id, detail: '', scheduledDate: dateInZone(), time: null, completed: false, createdAt: 1, projectId: null, tagIds: [] });
+
+const snapshot = () => ({
+  selectedDay: 'today',
+  projects: [],
+  tags: [],
+  colorCounters: { projects: 0, tags: 0 },
+  itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] },
+  recurringItems: [],
+  settings: {},
+  memo: { text: '', expanded: false },
+  lastActiveDate: dateInZone(),
+});
+
+const task = (id) => ({
+  id,
+  kind: 'one_off',
+  title: id,
+  detail: '',
+  scheduledDate: dateInZone(),
+  time: null,
+  completed: false,
+  createdAt: 1,
+  projectId: null,
+  tagIds: [],
+});
+
 function server() {
-  const dirs = new Set(['']), files = new Map();
-  return { dirs, files, dropNextUpload: false, failStorage: false,
+  const dirs = new Set(['']);
+  const files = new Map();
+  return {
+    dirs,
+    files,
+    dropNextUpload: false,
+    failStorage: false,
     bridge() {
-      const remote = this; let local = null;
+      const remote = this;
+      let local = null;
       return async (name, args = {}) => {
         if (name === 'storage_load') return local;
-        if (name === 'storage_save') { if (remote.failStorage) throw new Error('disk full'); local = args.json; return; }
+        if (name === 'storage_save') {
+          if (remote.failStorage) throw new Error('disk full');
+          local = args.json;
+          return;
+        }
         if (name === 'sync_set_password') return;
-        assert.equal(name, 'dav_request'); const { path, method, body } = args;
-        if (method === 'MKCOL') { const exists = dirs.has(path); dirs.add(path); return { status: exists ? 405 : 201 }; }
+        assert.equal(name, 'dav_request');
+        const { path, method, body } = args;
+        if (method === 'MKCOL') {
+          const exists = dirs.has(path);
+          dirs.add(path);
+          return { status: exists ? 405 : 201 };
+        }
         if (method === 'PUT') {
           if (files.has(path)) return { status: 412 };
           files.set(path, body);
-          if (remote.dropNextUpload && path.includes('/changes/')) { remote.dropNextUpload = false; throw new Error('connection lost after server commit'); }
+          if (remote.dropNextUpload && path.includes('/changes/')) {
+            remote.dropNextUpload = false;
+            throw new Error('connection lost after server commit');
+          }
           return { status: 201 };
         }
         if (method === 'GET') return { status: files.has(path) ? 200 : 404, body: files.get(path) || '' };
         if (method === 'PROPFIND') {
-          const entries = [...dirs, ...files.keys()].filter(p => p !== path && p.startsWith(path) && !p.slice(path.length).replace(/\/$/, '').includes('/')).map(p => ({ path: p, collection: dirs.has(p) }));
+          const entries = [...dirs, ...files.keys()]
+            .filter((p) => p !== path && p.startsWith(path) && !p.slice(path.length).replace(/\/$/, '').includes('/'))
+            .map((p) => ({ path: p, collection: dirs.has(p) }));
           return { status: dirs.has(path) ? 207 : 404, entries };
         }
         throw new Error('unexpected request');
       };
-    }
+    },
   };
 }
-async function device(remote) {
-  const store = new SyncStore({ native: true, invoke: remote.bridge() }); await store.init(snapshot(), '{}');
-  Object.assign(store.doc.sync, { url: 'https://example.test/dav/', username: 'test', spaceId: 'test' }); return store;
+
+async function device(remote, options = {}) {
+  const store = new SyncStore({ native: true, invoke: remote.bridge(), ...options });
+  await store.init(snapshot());
+  Object.assign(store.doc.sync, { url: 'https://example.test/dav/', username: 'test', spaceId: 'test' });
+  return store;
 }
+
 test('two devices exchange edits through immutable WebDAV batches and converge', async () => {
   const remote = server(), a = await device(remote), b = await device(remote);
-  writeRevision(a.doc, 'task', 'a', task('a')); writeRevision(b.doc, 'task', 'b', task('b'));
-  await Promise.all([a.sync(true), b.sync(true)]); await a.sync(true); await b.sync(true);
-  assert.ok(currentEntities(a.doc).has('task:b')); assert.ok(currentEntities(b.doc).has('task:a'));
-  assert.equal(a.doc.outbox.length, 0); assert.equal(b.doc.outbox.length, 0);
+  writeRevision(a.doc, 'task', 'a', task('a'));
+  writeRevision(b.doc, 'task', 'b', task('b'));
+  await Promise.all([a.sync(true), b.sync(true)]);
+  await a.sync(true);
+  await b.sync(true);
+  assert.ok(currentEntities(a.doc).has('task:b'));
+  assert.ok(currentEntities(b.doc).has('task:a'));
+  assert.equal(a.doc.outbox.length, 0);
+  assert.equal(b.doc.outbox.length, 0);
   writeRevision(a.doc, 'task', 'a', { ...task('a'), title: 'from A' }, { now: Date.now() + 100 });
   writeRevision(b.doc, 'task', 'a', { ...task('a'), title: 'from B' }, { now: Date.now() + 200 });
-  await a.sync(true); await b.sync(true); await a.sync(true);
-  assert.equal(conflicts(a.doc).length, 1); assert.equal(conflicts(b.doc).length, 1);
+  await a.sync(true);
+  await b.sync(true);
+  await a.sync(true);
+  assert.equal(conflicts(a.doc).length, 1);
+  assert.equal(conflicts(b.doc).length, 1);
   assert.equal(currentEntities(a.doc).get('task:a').payload.title, 'from B');
 });
+
 test('interrupted upload survives restart and retries the same batch without duplicates', async () => {
   const remote = server(), a = await device(remote);
-  writeRevision(a.doc, 'task', 'a', task('a')); remote.dropNextUpload = true;
-  await assert.rejects(a.sync(true)); const batch = a.doc.pendingBatch.batchId;
-  const resumed = new SyncStore({ native: true, invoke: a.invoke }); await resumed.init(snapshot(), '{}');
-  assert.equal(resumed.doc.pendingBatch.batchId, batch); await resumed.sync(true);
-  assert.equal(resumed.doc.outbox.length, 0); assert.equal([...remote.files.keys()].filter(p => p.endsWith(batch + '.json')).length, 1);
+  writeRevision(a.doc, 'task', 'a', task('a'));
+  remote.dropNextUpload = true;
+  await assert.rejects(a.sync(true));
+  const batch = a.doc.pendingBatch.batchId;
+  const resumed = new SyncStore({ native: true, invoke: a.invoke });
+  await resumed.init(snapshot());
+  assert.equal(resumed.doc.pendingBatch.batchId, batch);
+  await resumed.sync(true);
+  assert.equal(resumed.doc.outbox.length, 0);
+  assert.equal([...remote.files.keys()].filter((p) => p.endsWith(batch + '.json')).length, 1);
 });
+
 test('local persistence failure prevents upload and recovers on explicit retry', async () => {
-  const remote = server(), a = await device(remote); writeRevision(a.doc, 'task', 'a', task('a'));
-  remote.failStorage = true; await assert.rejects(a.sync(true)); assert.equal(remote.files.size, 0);
-  remote.failStorage = false; await a.sync(true); assert.equal(a.doc.outbox.length, 0);
+  const remote = server(), a = await device(remote);
+  writeRevision(a.doc, 'task', 'a', task('a'));
+  remote.failStorage = true;
+  await assert.rejects(a.sync(true));
+  assert.equal(remote.files.size, 0);
+  remote.failStorage = false;
+  await a.sync(true);
+  assert.equal(a.doc.outbox.length, 0);
 });
+
 test('corrupted remote batch is rejected without consuming pending edits', async () => {
   const remote = server(), a = await device(remote), b = await device(remote);
-  writeRevision(a.doc, 'task', 'a', task('a')); await a.sync(true);
-  const path = [...remote.files.keys()].find(p => p.includes('/changes/'));
-  const batch = JSON.parse(remote.files.get(path)); batch.revisions[0].payload.text = 'tampered'; remote.files.set(path, JSON.stringify(batch));
-  const count = b.doc.outbox.length; await assert.rejects(b.sync(true), /校验/); assert.equal(b.doc.outbox.length, count);
+  writeRevision(a.doc, 'task', 'a', task('a'));
+  await a.sync(true);
+  const path = [...remote.files.keys()].find((p) => p.includes('/changes/'));
+  const batch = JSON.parse(remote.files.get(path));
+  batch.revisions[0].payload.text = 'tampered';
+  remote.files.set(path, JSON.stringify(batch));
+  const count = b.doc.outbox.length;
+  await assert.rejects(b.sync(true), /校验/);
+  assert.equal(b.doc.outbox.length, count);
 });
+
 test('new local edits made during upload remain queued and are eventually uploaded', async () => {
-  const remote = server(), a = await device(remote), bridge = a.invoke; let injected = false;
+  const remote = server(), a = await device(remote), bridge = a.invoke;
+  let injected = false;
   writeRevision(a.doc, 'task', 'initial', task('initial'));
   a.invoke = async (name, args) => {
-    if (!injected && name === 'dav_request' && args.method === 'PUT' && args.path.includes('/changes/')) { injected = true; writeRevision(a.doc, 'task', 'during', task('during')); }
+    if (!injected && name === 'dav_request' && args.method === 'PUT' && args.path.includes('/changes/')) {
+      injected = true;
+      writeRevision(a.doc, 'task', 'during', task('during'));
+    }
     return bridge(name, args);
   };
-  await a.sync(true); const b = await device(remote); await b.sync(true);
-  assert.ok(currentEntities(b.doc).has('task:during')); assert.equal(a.doc.outbox.length, 0);
+  await a.sync(true);
+  const b = await device(remote);
+  await b.sync(true);
+  assert.ok(currentEntities(b.doc).has('task:during'));
+  assert.equal(a.doc.outbox.length, 0);
 });
+
 test('the first UI edit after initialization is tracked independently from the baseline', async () => {
   const remote = server(), store = new SyncStore({ native: true, invoke: remote.bridge() });
-  const view = await store.init(snapshot(), '{}');
-  view.itemsByDay.today.push(task('first')); store.commit(view); await store.queue;
+  const view = await store.init(snapshot());
+  view.itemsByDay.today.push(task('first'));
+  store.commit(view);
+  await store.queue;
   assert.ok(currentEntities(store.doc).has('task:first'));
-  const restarted = new SyncStore({ native: true, invoke: store.invoke }); const loaded = await restarted.init(snapshot(), '{}');
+  const restarted = new SyncStore({ native: true, invoke: store.invoke });
+  const loaded = await restarted.init(snapshot());
   assert.equal(loaded.itemsByDay.today[0].id, 'first');
 });
 
 test('LAN arrivals merge with edits made during fetch and relay through WebDAV', async () => {
-  const remote = server(); const a = await device(remote), b = await device(remote), c = await device(remote);
+  const remote = server();
+  const a = await device(remote), b = await device(remote), c = await device(remote);
   writeRevision(a.doc, 'task', 'lan-task', task('lan-task'));
-  b.doc.lan = { enabled: true, name: 'B' }; let release;
+  b.doc.lan = { enabled: true, name: 'B' };
+  let release;
   const native = b.invoke;
-  b.invoke = (name, args) => name === 'lan_pull' ? new Promise(resolve => { release = resolve; }) : native(name, args);
+  b.invoke = (name, args) => name === 'lan_pull' ? new Promise((resolve) => { release = resolve; }) : native(name, args);
   const incoming = b.syncLan();
-  while (!release) await new Promise(resolve => setTimeout(resolve, 0));
+  while (!release) await new Promise((resolve) => setTimeout(resolve, 0));
   writeRevision(b.doc, 'task', 'local-task', task('local-task'));
-  release(structuredClone(a.doc.revisions)); await incoming; clearTimeout(b.lanTimer);
+  release(structuredClone(a.doc.revisions));
+  await incoming;
+  clearTimeout(b.lanTimer);
   assert.equal(currentEntities(b.doc).get('task:local-task').payload.title, 'local-task');
   assert.equal(currentEntities(b.doc).get('task:lan-task').payload.title, 'lan-task');
   assert.ok(b.doc.outbox.includes(a.doc.revisions[0].revisionId));
-  await b.sync(true); await c.sync(true);
+  await b.sync(true);
+  await c.sync(true);
   assert.equal(currentEntities(c.doc).get('task:lan-task').payload.title, 'lan-task');
 });
 
 test('LAN defers incoming records while editing and rejects an invalid batch atomically', async () => {
-  const remote = server(); const a = await device(remote), b = await device(remote);
+  const remote = server();
+  const a = await device(remote), b = await device(remote);
   writeRevision(a.doc, 'task', 'incoming', task('incoming'));
-  b.doc.lan = { enabled: true }; const native = b.invoke; let editing = false;
+  b.doc.lan = { enabled: true };
+  const native = b.invoke;
+  let editing = false;
   b.canSync = () => !editing;
   b.invoke = async (name, args) => {
     if (name !== 'lan_pull') return native(name, args);
-    editing = true; return a.doc.revisions;
+    editing = true;
+    return a.doc.revisions;
   };
-  await b.syncLan(); assert.equal(b.doc.revisions.length, 0);
+  await b.syncLan();
+  assert.equal(b.doc.revisions.length, 0);
   editing = false;
   b.invoke = async (name, args) => name === 'lan_pull' ? [...a.doc.revisions, { revisionId: 'invalid' }] : native(name, args);
-  await assert.rejects(b.syncLan()); assert.equal(b.doc.revisions.length, 0);
+  await assert.rejects(b.syncLan());
+  assert.equal(b.doc.revisions.length, 0);
 });
 
 test('LAN persistence failure prevents next fetch until durable retry succeeds', async () => {
-  const remote = server(); const a = await device(remote); a.doc.lan = { enabled: true };
-  const native = a.invoke; let pulls = 0;
-  a.invoke = (name, args) => { if (name === 'lan_pull') { pulls++; return []; } return native(name, args); };
-  remote.failStorage = true; await assert.rejects(a.persist()); await assert.rejects(a.syncLan()); assert.equal(pulls, 0);
-  remote.failStorage = false; await a.syncLan(); assert.equal(pulls, 1);
+  const remote = server();
+  const a = await device(remote);
+  a.doc.lan = { enabled: true };
+  const native = a.invoke;
+  let pulls = 0;
+  a.invoke = (name, args) => {
+    if (name === 'lan_pull') { pulls++; return []; }
+    return native(name, args);
+  };
+  remote.failStorage = true;
+  await assert.rejects(a.persist());
+  await assert.rejects(a.syncLan());
+  assert.equal(pulls, 0);
+  remote.failStorage = false;
+  await a.syncLan();
+  assert.equal(pulls, 1);
 });
 
 test('LAN notification during an active pull schedules a second pass', async () => {
   const remote = server();
-  const store = new SyncStore({ invoke: remote.bridge(), native: true });
-  await store.init(snapshot()); store.doc.lan = { enabled: true, name: 'test' };
-  let release, pulls = 0;
-  store.invoke = async name => {
-    if (name === 'lan_pull') { pulls++; if (pulls === 1) return new Promise(resolve => { release = resolve; }); return []; }
+  const store = new SyncStore({ invoke: remote.bridge(), native: true, lanDebounceMs: 10 });
+  await store.init(snapshot());
+  store.doc.lan = { enabled: true, name: 'test' };
+  let release;
+  let pulls = 0;
+  store.invoke = async (name) => {
+    if (name === 'lan_pull') {
+      pulls++;
+      if (pulls === 1) return new Promise((resolve) => { release = resolve; });
+      return [];
+    }
   };
   const running = store.syncLan();
-  while (!release) await new Promise(resolve => setImmediate(resolve));
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
   store.scheduleLan();
-  release([]); await running;
-  await new Promise(resolve => setTimeout(resolve, 350));
+  release([]);
+  await running;
+  await new Promise((resolve) => setTimeout(resolve, 35));
   assert.equal(pulls, 2);
   clearTimeout(store.lanTimer);
 });
@@ -156,15 +271,20 @@ test('reloadFromDisk adopts external widget changes when localGeneration advance
     return null;
   };
   let latestView = null;
-  const store = new SyncStore({ invoke, native: true, onChange: view => { latestView = view; } });
+  const store = new SyncStore({ invoke, native: true, onChange: (view) => { latestView = view; } });
   const initial = await store.init(snapshot());
   assert.equal(store.persistedGeneration, 1);
 
-  // Simulate widget writing a new task revision directly to SQLite with localGeneration + 1
   const diskDoc = JSON.parse(saved);
   diskDoc.revisions.push({
-    revisionId: 'widget-rev-1', entityType: 'task', entityId: 'wt-1', parentRevisionIds: [],
-    deviceId: diskDoc.deviceId, modifiedAt: Date.now(), logicalCounter: 0, deleted: false,
+    revisionId: 'widget-rev-1',
+    entityType: 'task',
+    entityId: 'wt-1',
+    parentRevisionIds: [],
+    deviceId: diskDoc.deviceId,
+    modifiedAt: Date.now(),
+    logicalCounter: 0,
+    deleted: false,
     payload: { id: 'wt-1', kind: 'one_off', title: '小部件新增', detail: '', time: null, completed: false, createdAt: 100, scheduledDate: initial.lastActiveDate, projectId: null, tagIds: [] },
   });
   diskDoc.outbox.push('widget-rev-1');
@@ -180,11 +300,11 @@ test('reloadFromDisk adopts external widget changes when localGeneration advance
   clearTimeout(store.timer);
 });
 
-test('mobile visibilitychange pauses LAN on background and resumes with poll on foreground', async () => {
+test('mobile visibilitychange pauses LAN on background and resumes with preserved irohEnabled and relayUrl', async () => {
   let saved = null, generation = 0;
   const calls = [];
   const invoke = async (name, args) => {
-    calls.push(name);
+    calls.push({ name, args });
     if (name === 'storage_load') return saved;
     if (name === 'storage_save') {
       const doc = JSON.parse(args.json);
@@ -201,18 +321,168 @@ test('mobile visibilitychange pauses LAN on background and resumes with poll on 
   };
   const store = new SyncStore({ invoke, native: true, mobile: true });
   await store.init(snapshot());
-  await store.configureLan(true, 'My iPhone');
+  await store.configureLan(true, 'My iPhone', false, 'https://relay.example.com');
   calls.length = 0;
 
   await store.handleVisibilityChange(true);
-  assert.ok(calls.includes('lan_stop'));
+  assert.ok(calls.some((c) => c.name === 'lan_stop'));
   assert.equal(store.lanPausedForBackground, true);
 
   calls.length = 0;
   await store.handleVisibilityChange(false);
-  assert.ok(calls.includes('lan_start'));
-  assert.ok(calls.includes('lan_poll'));
+  const startCall = calls.find((c) => c.name === 'lan_start');
+  assert.ok(startCall);
+  assert.deepEqual(startCall.args, {
+    name: 'My iPhone',
+    irohEnabled: false,
+    relayUrl: 'https://relay.example.com',
+  });
+  assert.ok(calls.some((c) => c.name === 'lan_poll'));
   assert.equal(store.lanPausedForBackground, false);
+  clearTimeout(store.lanTimer);
+  clearTimeout(store.timer);
+});
+
+test('mobile visibilitychange flushes pending storage_save queue before calling lan_stop', async () => {
+  let saved = null, generation = 0;
+  let releaseSave = null;
+  const order = [];
+  const invoke = async (name, args) => {
+    if (name === 'storage_load') return saved;
+    if (name === 'storage_save') {
+      if (releaseSave === 'defer') {
+        await new Promise((resolve) => { releaseSave = resolve; });
+      }
+      const doc = JSON.parse(args.json);
+      doc.localGeneration = ++generation;
+      saved = JSON.stringify(doc);
+      order.push('storage_save');
+      return generation;
+    }
+    if (name === 'lan_start') return { enabled: true };
+    if (name === 'lan_stop') { order.push('lan_stop'); return null; }
+    if (name === 'lan_pull') return [];
+    return null;
+  };
+  const store = new SyncStore({ invoke, native: true, mobile: true });
+  const view = await store.init(snapshot());
+  await store.configureLan(true, 'My iPhone', true, '');
+  order.length = 0;
+
+  // Start an in-flight storage_save, then background the app.
+  releaseSave = 'defer';
+  view.itemsByDay.today.push(task('bg-flush'));
+  store.commit(view);
+  const hiding = store.handleVisibilityChange(true);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(order, []);
+
+  // Completing storage_save unblocks lan_stop in strict order.
+  releaseSave();
+  await hiding;
+  assert.deepEqual(order, ['storage_save', 'lan_stop']);
+  clearTimeout(store.lanTimer);
+  clearTimeout(store.timer);
+});
+
+test('persist auto-recovers from external widget localGeneration conflict without losing either edit', async () => {
+  let saved = null, generation = 0;
+  const invoke = async (name, args) => {
+    if (name === 'storage_load') return saved;
+    if (name === 'storage_save') {
+      if (args.expectedGeneration !== generation) {
+        throw new Error('另一个应用实例已修改数据，请关闭重复实例并重新打开应用');
+      }
+      const doc = JSON.parse(args.json);
+      doc.localGeneration = ++generation;
+      saved = JSON.stringify(doc);
+      return generation;
+    }
+    return null;
+  };
+  let refreshedView = null;
+  const store = new SyncStore({ invoke, native: true, onChange: (view) => { refreshedView = view; } });
+  const view = await store.init(snapshot());
+  assert.equal(store.persistedGeneration, 1);
+
+  // External widget writes directly to SQLite while app still holds generation 1.
+  const diskDoc = JSON.parse(saved);
+  diskDoc.revisions.push({
+    revisionId: 'widget-toggle-rev',
+    entityType: 'task',
+    entityId: 'widget-task',
+    parentRevisionIds: [],
+    deviceId: diskDoc.deviceId,
+    modifiedAt: Date.now(),
+    logicalCounter: 0,
+    deleted: false,
+    payload: { id: 'widget-task', kind: 'one_off', title: '小部件任务', detail: '', time: null, completed: true, createdAt: 50, scheduledDate: view.lastActiveDate, projectId: null, tagIds: [] },
+  });
+  diskDoc.outbox.push('widget-toggle-rev');
+  diskDoc.localGeneration = ++generation;
+  saved = JSON.stringify(diskDoc);
+
+  // App commits its own new task before reloadFromDisk() runs.
+  view.itemsByDay.today.push(task('app-task'));
+  store.commit(view);
+  await store.queue;
+
+  assert.equal(store.storageError, null);
+  assert.equal(store.persistedGeneration, 3);
+  assert.ok(currentEntities(store.doc).has('task:widget-task'));
+  assert.ok(currentEntities(store.doc).has('task:app-task'));
+  assert.ok(store.doc.outbox.includes('widget-toggle-rev'));
+  assert.ok(refreshedView.itemsByDay.today.some((t) => t.id === 'widget-task'));
+  assert.ok(refreshedView.itemsByDay.today.some((t) => t.id === 'app-task'));
+  clearTimeout(store.timer);
+});
+
+test('push prunes orphan outbox revision IDs instead of looping infinitely', async () => {
+  const remote = server();
+  const a = await device(remote);
+  writeRevision(a.doc, 'task', 'valid', task('valid'));
+  a.doc.outbox.unshift('missing-orphan-id-1', 'missing-orphan-id-2');
+  await a.sync(true);
+  assert.equal(a.doc.outbox.length, 0);
+  const b = await device(remote);
+  await b.sync(true);
+  assert.ok(currentEntities(b.doc).has('task:valid'));
+});
+
+test('handleFocus reloads from disk and polls LAN immediately while cooling down WebDAV syncs', async () => {
+  const remote = server();
+  let syncCalls = 0;
+  let lanPolls = 0;
+  let loads = 0;
+  const baseInvoke = remote.bridge();
+  const store = new SyncStore({
+    native: true,
+    focusSyncCooldownMs: 60000,
+    invoke: async (name, args) => {
+      if (name === 'storage_load') loads++;
+      if (name === 'lan_poll') { lanPolls++; return null; }
+      return baseInvoke(name, args);
+    },
+  });
+  await store.init(snapshot());
+  store.doc.sync.enabled = true;
+  store.doc.lan = { enabled: true, name: 'mac' };
+  store.sync = async () => { syncCalls++; };
+  loads = 0;
+
+  store.handleFocus();
+  store.handleFocus();
+  store.handleFocus();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(syncCalls, 1);
+  assert.equal(lanPolls, 3);
+  assert.equal(loads, 3);
+
+  // Respect retryAt backoff even after cooldown passes.
+  store.lastFocusSyncAt = 0;
+  store.retryAt = Date.now() + 60000;
+  store.handleFocus();
+  assert.equal(syncCalls, 1);
   clearTimeout(store.lanTimer);
   clearTimeout(store.timer);
 });

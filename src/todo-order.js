@@ -1,3 +1,5 @@
+import { DAY_KEYS } from './shared.js';
+
 // Keep completed todos at the bottom, preserving manual order in both groups.
 export function reorderItems(items, orderedIds) {
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -18,7 +20,7 @@ export function reorderVisibleItems(items, orderedIds) {
   return reorderItems(items, merged);
 }
 export function recentTasks(itemsByDay) {
-  return ['today', 'tomorrow', 'dayAfterTomorrow'].flatMap(day =>
+  return DAY_KEYS.flatMap(day =>
     (itemsByDay[day] || []).filter(item => !item.completed).map(item => ({ ...item, day }))
   ).slice(0, 3);
 }

@@ -1,7 +1,14 @@
 import { PANEL_MIN, PANEL_DEFAULT, BAR_SIZE, CAPTURE_SIZE, STACK_SIZE, TASKS_SIZE, floatingBounds, isCompact, anchoredBounds } from './window-layout.js';
 
-export function createWindowController({ api, moveToScreen, onChange, onError, mobile = false }) {
-  const native = mobile ? null : api?.getCurrentWindow?.();
+export function createWindowController({
+  api,
+  moveToScreen,
+  onChange,
+  onError,
+  mobile = false,
+  getViewportSize = () => ({ width: globalThis.innerWidth ?? PANEL_DEFAULT.width, height: globalThis.innerHeight ?? PANEL_DEFAULT.height }),
+}) {
+  const native = mobile ? null : api?.getCurrentWindow?.() ?? null;
   let mode = 'panel';
   let transitioning = false;
   let lastFullSize = { ...PANEL_DEFAULT };
@@ -10,12 +17,15 @@ export function createWindowController({ api, moveToScreen, onChange, onError, m
 
   function observeSize() {
     if (mobile || mode !== 'panel' || transitioning) return;
-    const size = { width: innerWidth, height: innerHeight };
+    const size = getViewportSize();
     if (!isCompact(size)) lastFullSize = size;
   }
 
   async function frame() {
-    if (!native) return { x: 0, y: 0, width: innerWidth, height: innerHeight, scale: 1 };
+    if (!native) {
+      const { width, height } = getViewportSize();
+      return { x: 0, y: 0, width, height, scale: 1 };
+    }
     const [position, size, scale] = await Promise.all([native.outerPosition(), native.innerSize(), native.scaleFactor()]);
     return { x: position.x, y: position.y, width: size.width, height: size.height, scale };
   }
@@ -31,7 +41,7 @@ export function createWindowController({ api, moveToScreen, onChange, onError, m
     // Serialize requests: native resize events can arrive between size and
     // position updates, and must never switch a mini window to compact mode.
     task = task.then(async () => {
-      if (next === mode && (next !== 'panel' || !isCompact({ width: innerWidth, height: innerHeight }))) return true;
+      if (next === mode && (next !== 'panel' || !isCompact(getViewportSize()))) return true;
       observeSize();
       const previous = mode;
       const previousDirection = direction;
@@ -46,12 +56,16 @@ export function createWindowController({ api, moveToScreen, onChange, onError, m
         if (previous !== 'panel' && previous !== 'mini') {
           const width = Math.round(BAR_SIZE.width * before.scale);
           const height = Math.round(BAR_SIZE.height * before.scale);
-          anchor = { ...before, width, height,
+          anchor = {
+            ...before,
+            width,
+            height,
             x: direction.horizontal === 'left' ? before.x + before.width - width : before.x,
-            y: direction.vertical === 'up' ? before.y + before.height - height : before.y };
+            y: direction.vertical === 'up' ? before.y + before.height - height : before.y,
+          };
         }
         let bounds;
-        if (next === 'panel' || previous === 'panel' && next === 'mini') {
+        if (next === 'panel' || (previous === 'panel' && next === 'mini')) {
           bounds = anchoredBounds(anchor, size, area);
         } else {
           const result = floatingBounds(anchor, size, area, previous === 'stack' || previous === 'tasks' || previous === 'quick' ? direction : null);
@@ -76,7 +90,9 @@ export function createWindowController({ api, moveToScreen, onChange, onError, m
             await native.setMinSize(new api.LogicalSize(min.width, min.height));
             await native.setResizable(previous === 'panel');
             await setBounds(before);
-          } catch (restoreError) { console.error('Failed to restore window bounds', restoreError); }
+          } catch (restoreError) {
+            console.error('Failed to restore window bounds', restoreError);
+          }
         }
         onError(error);
         return false;
@@ -93,6 +109,7 @@ export function createWindowController({ api, moveToScreen, onChange, onError, m
     get direction() { return direction; },
     get floating() { return mode !== 'panel'; },
     get transitioning() { return transitioning; },
-    observeSize, setMode,
+    observeSize,
+    setMode,
   };
 }

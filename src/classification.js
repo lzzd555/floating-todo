@@ -1,7 +1,9 @@
 // Shared by v3 view projection, quick capture and classification settings.
+import { DAY_KEYS } from './shared.js';
+
 export const SCHEMA_VERSION = 3;
 export const PALETTE = ["#397fe5", "#ae65d6", "#d7628e", "#da8740", "#4a9b74", "#399cac", "#8675d4", "#b29a38"];
-export const DAY_KEYS = ["today", "tomorrow", "dayAfterTomorrow"];
+export { DAY_KEYS };
 export const nameKey = (name) => String(name ?? "").trim().normalize("NFKC").toLowerCase();
 export const validColor = (color) => /^#[0-9a-f]{6}$/i.test(color);
 const newId = () => crypto.randomUUID();

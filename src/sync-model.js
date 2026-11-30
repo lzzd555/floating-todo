@@ -1,6 +1,8 @@
 // Versioned domain model (v3). No network or UI dependencies.
+import { DAY_KEYS, DEFAULT_TIME_ZONE } from './shared.js';
+
 export const PROTOCOL_VERSION = 1;
-export const DAY_KEYS = ['today', 'tomorrow', 'dayAfterTomorrow'];
+export { DAY_KEYS };
 const clone = value => structuredClone(value);
 const compareText = (a, b) => a === b ? 0 : a < b ? -1 : 1;
 export function canonical(value) {
@@ -12,7 +14,7 @@ export async function digest(value) {
   const bytes = new TextEncoder().encode(typeof value === 'string' ? value : canonical(value));
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-export function dateInZone(zone = 'Asia/Shanghai', now = new Date()) {
+export function dateInZone(zone = DEFAULT_TIME_ZONE, now = new Date()) {
   const parts = new Intl.DateTimeFormat('en', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
   const get = type => parts.find(p => p.type === type).value;
   return `${get('year')}-${get('month')}-${get('day')}`;
@@ -26,7 +28,7 @@ export function shiftDate(value, days) {
   const d = new Date(isoDate(value) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10);
 }
 export function newDocument() {
-  return { schemaVersion: 3, protocolVersion: 1, deviceId: crypto.randomUUID(), revisions: [], outbox: [], knownObjects: {}, clock: [0, 0], local: {}, receipts: {}, sync: { enabled: false, spaceId: 'default', timeZone: 'Asia/Shanghai', url: '', username: '', lastSuccess: null } };
+  return { schemaVersion: 3, protocolVersion: PROTOCOL_VERSION, deviceId: crypto.randomUUID(), revisions: [], outbox: [], knownObjects: {}, clock: [0, 0], local: {}, receipts: {}, sync: { enabled: false, spaceId: 'default', timeZone: DEFAULT_TIME_ZONE, url: '', username: '', lastSuccess: null } };
 }
 export const entityKey = r => `${r.entityType}:${r.entityId}`;
 export function compareRevision(a, b) {
@@ -189,14 +191,11 @@ export function projectView(doc, base, today = dateInZone(doc.sync.timeZone)) {
   const aliases = new Map([...identityAliases].map(([key, value]) => [key, value.slice(value.indexOf(':') + 1)]));
   for (const kind of ['projects', 'tags']) {
     const groups = new Map();
-    // Include historical names so deletion and renames preserve alias identity.
-    const parent = new Map(); const root = id => { id = aliases.get(`${kind}:${id}`) || id; while (parent.has(id)) id = parent.get(id); return id; };
-    const names = new Map();
-    for (const r of doc.revisions.filter(r => r.entityType === kind)) {
-      const name = r.payload.name.trim().normalize('NFKC').toLowerCase();
-      if (names.has(name)) { const a = root(r.entityId), b = root(names.get(name)); if (a !== b) parent.set([a, b].sort()[1], [a, b].sort()[0]); } else names.set(name, r.entityId);
+    for (const r of current.values()) if (r.entityType === kind) {
+      const id = aliases.get(`${kind}:${r.entityId}`) || r.entityId;
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(r);
     }
-    for (const r of current.values()) if (r.entityType === kind) { const id = root(r.entityId); aliases.set(`${kind}:${r.entityId}`, id); if (!groups.has(id)) groups.set(id, []); groups.get(id).push(r); }
     for (const [id, list] of groups) { list.sort(compareRevision); const winner = list.at(-1); if (!winner.deleted) view[kind].push({ ...winner.payload, id }); }
     view[kind].sort((a, b) => compareText(a.id, b.id));
   }
@@ -241,7 +240,7 @@ export function resolveConflict(doc, key, revision, payload = revision.payload) 
 export function exportDocument(doc, view) {
   const exported = clone(view);
   delete exported.memo?.persisted;
-  return { ...exported, schemaVersion: 3, syncData: { protocolVersion: 1, revisions: clone(doc.revisions), timeZone: doc.sync.timeZone } };
+  return { ...exported, schemaVersion: 3, syncData: { protocolVersion: PROTOCOL_VERSION, revisions: clone(doc.revisions), timeZone: doc.sync.timeZone } };
 }
 export function importRevisionsAsEdits(doc, revisions) {
   const source = newDocument(); mergeRevisions(source, revisions);
