@@ -210,17 +210,28 @@ jobs:
           npm run tauri -- ios build --ci --no-sign
           mkdir -p dist-mobile
           OUT_IPA="$PWD/dist-mobile/floating-todo_${TAG}_ios-unsigned.ipa"
+          TMP_DIR=$(mktemp -d)
           BUILT_IPA=$(find src-tauri/gen/apple/build -name "*.ipa" | head -n 1 || true)
           if [ -n "$BUILT_IPA" ]; then
-            cp "$BUILT_IPA" "$OUT_IPA"
+            unzip -q "$BUILT_IPA" -d "$TMP_DIR"
           else
             APP_DIR=$(find src-tauri/gen/apple/build -name "*.app" | head -n 1)
             test -n "$APP_DIR"
-            mkdir -p Payload
-            cp -R "$APP_DIR" Payload/
-            zip -qr "$OUT_IPA" Payload
-            rm -rf Payload
+            mkdir -p "$TMP_DIR/Payload"
+            cp -R "$APP_DIR" "$TMP_DIR/Payload/"
           fi
+          APP_BUNDLE=$(find "$TMP_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+          EXT_BUNDLE="$APP_BUNDLE/PlugIns/TodoWidgetExtension.appex"
+          plutil -convert xml1 "$APP_BUNDLE/Info.plist"
+          chmod 644 "$APP_BUNDLE/Info.plist"
+          if [ -d "$EXT_BUNDLE" ]; then
+            plutil -convert xml1 "$EXT_BUNDLE/Info.plist"
+            chmod 644 "$EXT_BUNDLE/Info.plist"
+            codesign --force --sign - --entitlements src-tauri/gen/apple/TodoWidget/TodoWidget.entitlements "$EXT_BUNDLE"
+          fi
+          codesign --force --sign - --entitlements src-tauri/gen/apple/floating-todo_iOS/floating-todo_iOS.entitlements "$APP_BUNDLE"
+          (cd "$TMP_DIR" && zip -qry "$OUT_IPA" Payload)
+          rm -rf "$TMP_DIR"
           ls -lh "$OUT_IPA"
 
       - uses: actions/upload-artifact@v4

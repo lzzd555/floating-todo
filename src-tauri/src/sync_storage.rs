@@ -138,6 +138,10 @@ pub fn storage_save(
 ) -> Result<u64, String> {
     let mut db = connection(&app)?;
     let generation = save_document(&mut db, &json, expected_generation)?;
+    #[cfg(target_os = "ios")]
+    {
+        let _ = db.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+    }
     crate::lan::publish(&app, &json);
     notify_widgets(&app);
     Ok(generation)

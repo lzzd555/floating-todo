@@ -84,12 +84,35 @@ public final class FloatingTodoSceneDelegate: UIResponder, UIWindowSceneDelegate
     }
 }
 
+private func provisionedAppGroups() -> [String] {
+    guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+          let data = try? Data(contentsOf: url),
+          let raw = String(data: data, encoding: .isoLatin1),
+          let start = raw.range(of: "<?xml"),
+          let end = raw.range(of: "</plist>")
+    else {
+        return []
+    }
+    let plistString = String(raw[start.lowerBound..<end.upperBound])
+    guard let plistData = plistString.data(using: .utf8),
+          let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+          let entitlements = plist["Entitlements"] as? [String: Any],
+          let groups = entitlements["com.apple.security.application-groups"] as? [String]
+    else {
+        return []
+    }
+    return groups
+}
+
 private func resolveAppGroupContainerURL() -> URL? {
-    var candidates: [String] = []
+    var candidates: [String] = provisionedAppGroups()
     if let bundleId = Bundle.main.bundleIdentifier, !bundleId.isEmpty {
         // Supports both standard Xcode signing (com.gaopengfei.floating-todo)
         // and SideStore/AltStore re-signing (com.gaopengfei.floating-todo.<TEAMID>).
-        candidates.append("group.\(bundleId)")
+        let group = "group.\(bundleId)"
+        if !candidates.contains(group) {
+            candidates.append(group)
+        }
     }
     if !candidates.contains("group.com.gaopengfei.floating-todo") {
         candidates.append("group.com.gaopengfei.floating-todo")

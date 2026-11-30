@@ -81,17 +81,39 @@ enum TodoWidgetStore {
         return df.string(from: Date())
     }
 
+    private static func provisionedAppGroups() -> [String] {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let raw = String(data: data, encoding: .isoLatin1),
+              let start = raw.range(of: "<?xml"),
+              let end = raw.range(of: "</plist>")
+        else {
+            return []
+        }
+        let plistString = String(raw[start.lowerBound..<end.upperBound])
+        guard let plistData = plistString.data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let groups = entitlements["com.apple.security.application-groups"] as? [String]
+        else {
+            return []
+        }
+        return groups
+    }
+
     static func sharedDatabasePath() -> String? {
-        var candidates: [String] = []
+        var candidates: [String] = provisionedAppGroups()
         if let extBundleId = Bundle.main.bundleIdentifier, !extBundleId.isEmpty {
             // Strip extension suffix (e.g. com.gaopengfei.floating-todo.<TEAMID>.TodoWidget)
             // so SideStore/AltStore re-signed App Groups resolve automatically.
             let parts = extBundleId.split(separator: ".")
             if parts.count > 1 {
                 let mainBundleId = parts.dropLast().joined(separator: ".")
-                candidates.append("group.\(mainBundleId)")
+                let group = "group.\(mainBundleId)"
+                if !candidates.contains(group) { candidates.append(group) }
             }
-            candidates.append("group.\(extBundleId)")
+            let extGroup = "group.\(extBundleId)"
+            if !candidates.contains(extGroup) { candidates.append(extGroup) }
         }
         if !candidates.contains("group.com.gaopengfei.floating-todo") {
             candidates.append("group.com.gaopengfei.floating-todo")
@@ -109,8 +131,18 @@ enum TodoWidgetStore {
             return .empty(today: today)
         }
         var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db = db else {
+        // Open read-write first so SQLite WAL mode can access/create the -shm index
+        // across processes; fall back to read-only if the container is not writable.
+        let openResult = sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil)
+        if openResult != SQLITE_OK {
             if let db = db { sqlite3_close(db) }
+            db = nil
+            guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+                if let db = db { sqlite3_close(db) }
+                return .empty(today: today)
+            }
+        }
+        guard let db = db else {
             return .empty(today: today)
         }
         defer { sqlite3_close(db) }
