@@ -31,7 +31,21 @@ export class SyncStore {
     this.lastFocusSyncAt = 0;
   }
 
+  _stripLegacySurfaceSettings(doc) {
+    let removed = false;
+    if (doc?.local?.settings && typeof doc.local.settings === 'object') {
+      for (const key of LEGACY_SURFACE_SETTING_KEYS) {
+        if (key in doc.local.settings) {
+          delete doc.local.settings[key];
+          removed = true;
+        }
+      }
+    }
+    return removed;
+  }
+
   async init(defaults) {
+    this.base = structuredClone(defaults);
     const saved = this.native ? await this.invoke('storage_load') : localStorage.getItem(CACHE_KEY);
     if (saved) {
       this.doc = JSON.parse(saved);
@@ -41,17 +55,8 @@ export class SyncStore {
       }
       const check = newDocument();
       mergeRevisions(check, this.doc.revisions);
-      let migratedLegacySettings = false;
-      if (this.doc.local?.settings && typeof this.doc.local.settings === 'object') {
-        for (const key of LEGACY_SURFACE_SETTING_KEYS) {
-          if (key in this.doc.local.settings) {
-            delete this.doc.local.settings[key];
-            migratedLegacySettings = true;
-          }
-        }
-      }
-      if (migratedLegacySettings) {
-        await this.persist().catch(() => {});
+      if (this._stripLegacySurfaceSettings(this.doc)) {
+        await this._persistLegacySettingsMigration().catch(() => {});
       }
     } else {
       this.doc = newDocument();
@@ -63,9 +68,63 @@ export class SyncStore {
       };
       await this.persist();
     }
-    this.base = structuredClone(defaults);
     this.view = projectView(this.doc, this.base);
     return structuredClone(this.view);
+  }
+
+  async _saveNativeMigrationWithRecovery() {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const json = JSON.stringify(this.doc);
+      try {
+        const generation = await this.invoke('storage_save', { json, expectedGeneration: this.persistedGeneration });
+        this.persistedGeneration = generation ?? this.persistedGeneration + 1;
+        return;
+      } catch (error) {
+        // Reload the latest validated disk state on generation conflict and reapply ONLY
+        // the 4 legacy surface-key deletions so concurrent opacity or task edits are preserved.
+        const saved = await this.invoke('storage_load').catch(() => null);
+        if (!saved) throw error;
+        let disk;
+        try {
+          disk = JSON.parse(saved);
+        } catch {
+          throw error;
+        }
+        const diskGen = disk?.localGeneration || 0;
+        if (
+          diskGen <= this.persistedGeneration ||
+          disk.schemaVersion !== 3 ||
+          disk.protocolVersion !== PROTOCOL_VERSION
+        ) {
+          throw error;
+        }
+        const check = newDocument();
+        try {
+          mergeRevisions(check, disk.revisions);
+        } catch {
+          throw error;
+        }
+        const stillHasLegacy = this._stripLegacySurfaceSettings(disk);
+        this.doc = disk;
+        this.persistedGeneration = diskGen;
+        this.refresh(false);
+        if (!stillHasLegacy) return;
+      }
+    }
+    throw new Error('本地保存冲突过多，请稍后重试');
+  }
+
+  _persistLegacySettingsMigration() {
+    const run = this.queue.catch(() => {}).then(async () => {
+      if (this.native) {
+        await this._saveNativeMigrationWithRecovery();
+      } else {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(this.doc));
+      }
+      this.storageError = null;
+    });
+    this.queue = run.catch(() => {});
+    return run;
   }
 
   async _saveNativeWithRecovery() {

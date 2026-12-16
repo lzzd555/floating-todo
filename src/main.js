@@ -40,6 +40,7 @@ import {
   openDetailEditor,
   openSettings as openSettingsDialog,
   syncOpenSettingsSwitches,
+  syncOpenSettingsSurface,
 } from './settings-ui.js';
 
 const platform = detectPlatform();
@@ -117,6 +118,7 @@ const chromeUI = createWindowChromeController({
   getState: () => state,
   save,
   render,
+  onSurfaceChange: () => syncOpenSettingsSurface(chromeUI.shouldShowShadowToggle()),
 });
 
 const updateChecker = createUpdateChecker({
@@ -411,6 +413,7 @@ function openSettings() {
     classificationUI,
     updateChecker,
     resolvedSurfaceStyle: chromeUI.resolvedSurfaceStyle,
+    shouldShowShadowToggle: chromeUI.shouldShowShadowToggle,
     save,
     applyWindowChrome: chromeUI.applyWindowChrome,
     render,

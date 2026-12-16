@@ -508,3 +508,181 @@ test('SyncStore.init migrates and cleans legacy persisted frosted-glass/surfaceS
   assert.equal('surfaceStyle' in persisted.local.settings, false);
   assert.equal('vibrancy' in persisted.local.settings, false);
 });
+
+test('SyncStore.init legacy migration preserves concurrent opacity update on generation conflict', async () => {
+  const remote = server();
+  const seedBridge = remote.bridge();
+  const seed = new SyncStore({ native: true, invoke: seedBridge });
+  await seed.init(snapshot());
+  const initialDoc = structuredClone(seed.doc);
+  initialDoc.localGeneration = 1;
+  initialDoc.local.settings = {
+    appearance: 'light',
+    opacity: 0.38,
+    surfaceStyle: 'glass',
+    vibrancy: true,
+    backdropStyle: 'hud',
+    glassStyle: 'frosted',
+  };
+
+  let saved = JSON.stringify(initialDoc);
+  let generation = 1;
+  let injectedConflict = false;
+  let saveAttempts = 0;
+
+  const invoke = async (name, args = {}) => {
+    if (name === 'storage_load') return saved;
+    if (name === 'storage_save') {
+      saveAttempts += 1;
+      if (!injectedConflict) {
+        injectedConflict = true;
+        // Simulate another writer advancing disk to gen=2 with a newer 91% opacity before migration saves.
+        const concurrent = JSON.parse(saved);
+        concurrent.local.settings = {
+          appearance: 'dark',
+          opacity: 0.91,
+          surfaceStyle: 'glass',
+          vibrancy: true,
+        };
+        concurrent.localGeneration = ++generation;
+        saved = JSON.stringify(concurrent);
+      }
+      if (args.expectedGeneration !== generation) {
+        throw new Error('另一个应用实例已修改数据，请关闭重复实例并重新打开应用');
+      }
+      const doc = JSON.parse(args.json);
+      doc.localGeneration = ++generation;
+      saved = JSON.stringify(doc);
+      return generation;
+    }
+    return null;
+  };
+
+  const store = new SyncStore({ native: true, invoke });
+  const loaded = await store.init(snapshot());
+  assert.equal(saveAttempts, 2);
+  assert.equal(store.persistedGeneration, 3);
+  assert.equal(loaded.settings.opacity, 0.91);
+  assert.equal(loaded.settings.appearance, 'dark');
+  for (const key of ['surfaceStyle', 'vibrancy', 'backdropStyle', 'glassStyle']) {
+    assert.equal(key in loaded.settings, false);
+    assert.equal(key in store.doc.local.settings, false);
+  }
+  const persisted = JSON.parse(saved);
+  assert.equal(persisted.local.settings.opacity, 0.91);
+  assert.equal(persisted.local.settings.appearance, 'dark');
+  for (const key of ['surfaceStyle', 'vibrancy', 'backdropStyle', 'glassStyle']) {
+    assert.equal(key in persisted.local.settings, false);
+  }
+
+  // Sub-case: concurrent writer already removed legacy keys while updating opacity.
+  let savedClean = JSON.stringify(initialDoc);
+  let cleanGen = 1;
+  let cleanInjected = false;
+  let cleanSaves = 0;
+  const invokeAlreadyClean = async (name, args = {}) => {
+    if (name === 'storage_load') return savedClean;
+    if (name === 'storage_save') {
+      cleanSaves += 1;
+      if (!cleanInjected) {
+        cleanInjected = true;
+        const concurrent = JSON.parse(savedClean);
+        concurrent.local.settings = { appearance: 'dark', opacity: 0.91 };
+        concurrent.localGeneration = ++cleanGen;
+        savedClean = JSON.stringify(concurrent);
+      }
+      if (args.expectedGeneration !== cleanGen) {
+        throw new Error('generation conflict');
+      }
+      const doc = JSON.parse(args.json);
+      doc.localGeneration = ++cleanGen;
+      savedClean = JSON.stringify(doc);
+      return cleanGen;
+    }
+    return null;
+  };
+  const storeClean = new SyncStore({ native: true, invoke: invokeAlreadyClean });
+  const loadedClean = await storeClean.init(snapshot());
+  assert.equal(cleanSaves, 1);
+  assert.equal(storeClean.persistedGeneration, 2);
+  assert.equal(loadedClean.settings.opacity, 0.91);
+  assert.equal('surfaceStyle' in loadedClean.settings, false);
+});
+
+test('SyncStore.init legacy migration handles concurrent revision conflict without TypeError and saves migration', async () => {
+  const remote = server();
+  const seedBridge = remote.bridge();
+  const seed = new SyncStore({ native: true, invoke: seedBridge });
+  const initSnap = snapshot();
+  await seed.init(initSnap);
+  const initialDoc = structuredClone(seed.doc);
+  initialDoc.localGeneration = 1;
+  initialDoc.local.settings = { appearance: 'light', opacity: 0.7, surfaceStyle: 'glass', vibrancy: true };
+
+  let saved = JSON.stringify(initialDoc);
+  let generation = 1;
+  let injectedConflict = false;
+  let prematureOnChange = false;
+
+  const invoke = async (name, args = {}) => {
+    if (name === 'storage_load') return saved;
+    if (name === 'storage_save') {
+      if (!injectedConflict) {
+        injectedConflict = true;
+        const concurrent = JSON.parse(saved);
+        concurrent.revisions.push({
+          revisionId: 'widget-migration-rev',
+          entityType: 'task',
+          entityId: 'widget-during-migration',
+          parentRevisionIds: [],
+          deviceId: concurrent.deviceId,
+          modifiedAt: Date.now(),
+          logicalCounter: 0,
+          deleted: false,
+          payload: {
+            id: 'widget-during-migration',
+            kind: 'one_off',
+            title: '迁移并发任务',
+            detail: '',
+            time: null,
+            completed: false,
+            createdAt: 100,
+            scheduledDate: initSnap.lastActiveDate,
+            projectId: null,
+            tagIds: [],
+          },
+        });
+        concurrent.outbox.push('widget-migration-rev');
+        concurrent.localGeneration = ++generation;
+        saved = JSON.stringify(concurrent);
+      }
+      if (args.expectedGeneration !== generation) {
+        throw new Error('另一个应用实例已修改数据，请关闭重复实例并重新打开应用');
+      }
+      const doc = JSON.parse(args.json);
+      doc.localGeneration = ++generation;
+      saved = JSON.stringify(doc);
+      return generation;
+    }
+    return null;
+  };
+
+  const store = new SyncStore({
+    native: true,
+    invoke,
+    onChange: () => { prematureOnChange = true; },
+  });
+  const loaded = await store.init(initSnap);
+  assert.equal(prematureOnChange, false);
+  assert.equal(store.persistedGeneration, 3);
+  assert.equal(store.storageError, null);
+  assert.ok(loaded.itemsByDay.today.some((t) => t.id === 'widget-during-migration'));
+  assert.equal('surfaceStyle' in loaded.settings, false);
+  assert.equal('vibrancy' in loaded.settings, false);
+
+  const persisted = JSON.parse(saved);
+  assert.equal('surfaceStyle' in persisted.local.settings, false);
+  assert.equal('vibrancy' in persisted.local.settings, false);
+  assert.ok(persisted.revisions.some((r) => r.revisionId === 'widget-migration-rev'));
+  assert.ok(persisted.outbox.includes('widget-migration-rev'));
+});

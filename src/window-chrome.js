@@ -1,7 +1,7 @@
 /* Window chrome, native surface/theme sync (macOS Liquid Glass,
  * Windows/Linux theme, iOS/Android status bar & backing color), and Windows desktop mode. */
 import { rgbToHex } from './shared.js';
-import { DEFAULT_OPACITY } from './task-actions.js';
+import { normalizeOpacity } from './task-actions.js';
 
 export function createWindowChromeController({
   platform,
@@ -10,6 +10,7 @@ export function createWindowChromeController({
   getState,
   save,
   render,
+  onSurfaceChange = () => {},
   doc = document,
 }) {
   let appliedWindowMode = null;
@@ -36,6 +37,11 @@ export function createWindowChromeController({
     return mode === 'panel' || mode === 'mini';
   }
 
+  function shouldShowShadowToggle() {
+    if (platform.isMobile) return false;
+    return !wantsNativeLiquidGlass();
+  }
+
   function resolvedSurfaceStyle() {
     if (wantsNativeLiquidGlass() && doc.documentElement.dataset.nativeGlass === 'liquid') {
       return 'liquid';
@@ -45,8 +51,7 @@ export function createWindowChromeController({
 
   function resolvedOpacity(settings) {
     if (platform.isMobile) return 1;
-    const value = Number(settings.opacity);
-    return Number.isFinite(value) ? value : DEFAULT_OPACITY;
+    return normalizeOpacity(settings?.opacity);
   }
 
   function buildNativeSurfaceRequest() {
@@ -59,7 +64,9 @@ export function createWindowChromeController({
     const theme = settings.appearance || 'system';
     const opacity = resolvedOpacity(settings);
     const customBg = settings.customBg ? rgbToHex(settings.customBg, null) : null;
-    const key = `${liquidGlass}|${surface}|${theme}|${mode}|${radius}|${inset}|${opacity.toFixed(2)}|${customBg ?? ''}`;
+    const key = liquidGlass
+      ? `${liquidGlass}|${surface}|${theme}|${mode}|${radius}|${inset}|${opacity.toFixed(2)}|${customBg ?? ''}`
+      : `${liquidGlass}|${surface}|${theme}|${platform.isMobile ? (customBg ?? '') : ''}`;
     return {
       key,
       payload: { liquidGlass, surface, theme, radius, inset, opacity, customBg },
@@ -110,17 +117,20 @@ export function createWindowChromeController({
           root.dataset.surface = 'liquid';
           lastNativeSurfaceKey = req.key;
           pendingNativeSurfaceRetry = false;
+          onSurfaceChange();
           return;
         }
 
         root.dataset.nativeGlass = 'off';
         root.dataset.surface = 'flat';
 
-        if (platform.isMac && req.payload.liquidGlass && (applied === 'pending' || applied === 'off')) {
+        if (applied === 'pending' || applied === 'off') {
+          // Never cache a pending or failed IPC result (including failed native glass removal).
           lastNativeSurfaceKey = null;
+          onSurfaceChange();
           if (pendingNativeSurfaceRetry) {
             pendingNativeSurfaceRetry = false;
-            if (!windowUI.transitioning && wantsNativeLiquidGlass()) {
+            if (platform.isMac && req.payload.liquidGlass && !windowUI.transitioning && wantsNativeLiquidGlass()) {
               syncNativeSurface();
             }
           }
@@ -132,10 +142,13 @@ export function createWindowChromeController({
           nativeGlassUnsupported = true;
           lastNativeSurfaceKey = buildNativeSurfaceRequest().key;
           pendingNativeSurfaceRetry = false;
+          onSurfaceChange();
           return;
         }
-        lastNativeSurfaceKey = req.key;
+
+        lastNativeSurfaceKey = applied === 'flat' ? req.key : null;
         pendingNativeSurfaceRetry = false;
+        onSurfaceChange();
       });
   }
 
@@ -247,6 +260,7 @@ export function createWindowChromeController({
 
   return {
     resolvedSurfaceStyle,
+    shouldShowShadowToggle,
     applyWindowChrome,
     retryNativeSurfaceOnResize,
   };

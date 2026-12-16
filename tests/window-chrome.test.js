@@ -449,3 +449,227 @@ test('Windows and Linux use flat shadow without native glass, ignore legacy surf
     assert.equal(calls.length, 1);
   }
 });
+
+test('failed native glass removal in quick mode is not cached and retries on subsequent apply', async () => {
+  const platform = detectPlatform({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+    hasTauriInternals: true,
+  });
+  const doc = createFakeDoc();
+  const state = createTestState();
+  const windowUI = { mode: 'panel', transitioning: false };
+  const calls = [];
+  let behavior = 'liquid';
+
+  const bridge = {
+    invoke: () => {},
+    appWindow: null,
+    setIgnoreCursorEvents: () => {},
+    setWindowSurface(payload) {
+      calls.push(payload);
+      if (behavior === 'reject') return Promise.reject(new Error('ipc remove failed'));
+      if (behavior === 'throw') throw new Error('sync remove failed');
+      return Promise.resolve(behavior);
+    },
+  };
+
+  const chrome = createWindowChromeController({
+    platform,
+    bridge,
+    windowUI,
+    getState: () => state,
+    save: () => {},
+    render: () => {},
+    doc,
+  });
+
+  // 1. Activate Liquid Glass in panel mode.
+  chrome.applyWindowChrome();
+  await flushMicrotasks();
+  assert.equal(calls.length, 1);
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+
+  // 2. Switch to quick mode; removal rejects -> must NOT cache the failed removal key.
+  windowUI.mode = 'quick';
+  behavior = 'reject';
+  chrome.applyWindowChrome();
+  await flushMicrotasks();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].liquidGlass, false);
+
+  // 3. Subsequent apply in quick mode retries removal; synchronous throw also must NOT cache.
+  behavior = 'throw';
+  chrome.applyWindowChrome();
+  await flushMicrotasks();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].liquidGlass, false);
+
+  // 4. Subsequent apply retries again and succeeds with 'flat', then caches settled flat state.
+  behavior = 'flat';
+  chrome.applyWindowChrome();
+  await flushMicrotasks();
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].liquidGlass, false);
+  assert.equal(calls[3].surface, 'flat');
+
+  chrome.applyWindowChrome();
+  await flushMicrotasks();
+  assert.equal(calls.length, 4);
+});
+
+test('opacity slider drag emits zero redundant setWindowSurface IPC on Windows, Linux, and older macOS flat fallback', async () => {
+  const environments = [
+    { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32', hasTauriInternals: true },
+    { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', hasTauriInternals: true },
+    { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', hasTauriInternals: true },
+  ];
+
+  for (const env of environments) {
+    const platform = detectPlatform(env);
+    const doc = createFakeDoc();
+    const state = createTestState({ opacity: 0.7, appearance: 'system' });
+    const windowUI = { mode: 'panel', transitioning: false };
+    const calls = [];
+
+    const bridge = {
+      invoke: () => {},
+      appWindow: null,
+      setIgnoreCursorEvents: () => {},
+      async setWindowSurface(payload) {
+        calls.push(payload);
+        return 'flat';
+      },
+    };
+
+    const chrome = createWindowChromeController({
+      platform,
+      bridge,
+      windowUI,
+      getState: () => state,
+      save: () => {},
+      render: () => {},
+      doc,
+    });
+
+    chrome.applyWindowChrome();
+    await flushMicrotasks();
+    assert.equal(calls.length, 1);
+
+    // Dragging opacity slider updates --opacity CSS var without firing redundant native IPC.
+    for (const nextOpacity of [0.25, 0.42, 0.88, 0.95]) {
+      state.settings.opacity = nextOpacity;
+      chrome.applyWindowChrome();
+      await flushMicrotasks();
+      assert.equal(doc.documentElement.style.getPropertyValue('--opacity'), String(nextOpacity));
+      assert.equal(calls.length, 1);
+    }
+
+    // Theme changes still dispatch native IPC once.
+    state.settings.appearance = 'dark';
+    chrome.applyWindowChrome();
+    await flushMicrotasks();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].theme, 'dark');
+  }
+});
+
+test('shouldShowShadowToggle stays hidden while macOS Liquid Glass IPC is pending and notifies onSurfaceChange on settle', async () => {
+  const macEnv = {
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+    hasTauriInternals: true,
+  };
+
+  // Case 1: macOS 26+ where IPC resolves 'liquid'.
+  {
+    const deferred = createDeferred();
+    let notifications = 0;
+    const chrome = createWindowChromeController({
+      platform: detectPlatform(macEnv),
+      bridge: {
+        invoke: () => {},
+        appWindow: null,
+        setIgnoreCursorEvents: () => {},
+        setWindowSurface: () => deferred.promise,
+      },
+      windowUI: { mode: 'panel', transitioning: false },
+      getState: () => createTestState(),
+      save: () => {},
+      render: () => {},
+      onSurfaceChange: () => { notifications += 1; },
+      doc: createFakeDoc(),
+    });
+
+    chrome.applyWindowChrome();
+    assert.equal(chrome.shouldShowShadowToggle(), false);
+    deferred.resolve('liquid');
+    await flushMicrotasks();
+    assert.equal(notifications, 1);
+    assert.equal(chrome.shouldShowShadowToggle(), false);
+  }
+
+  // Case 2: Older macOS (< 26) where IPC resolves 'flat' fallback.
+  {
+    const deferred = createDeferred();
+    let notifications = 0;
+    const chrome = createWindowChromeController({
+      platform: detectPlatform(macEnv),
+      bridge: {
+        invoke: () => {},
+        appWindow: null,
+        setIgnoreCursorEvents: () => {},
+        setWindowSurface: () => deferred.promise,
+      },
+      windowUI: { mode: 'panel', transitioning: false },
+      getState: () => createTestState(),
+      save: () => {},
+      render: () => {},
+      onSurfaceChange: () => { notifications += 1; },
+      doc: createFakeDoc(),
+    });
+
+    chrome.applyWindowChrome();
+    assert.equal(chrome.shouldShowShadowToggle(), false);
+    deferred.resolve('flat');
+    await flushMicrotasks();
+    assert.equal(notifications, 1);
+    assert.equal(chrome.shouldShowShadowToggle(), true);
+  }
+});
+
+test('null, undefined, blank, and whitespace opacity values fall back to 0.70 instead of 0', async () => {
+  const platform = detectPlatform({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+    hasTauriInternals: true,
+  });
+
+  for (const invalidOpacity of [null, undefined, '', '   ', '\t\n', NaN, Infinity, false, []]) {
+    const doc = createFakeDoc();
+    const state = createTestState({ opacity: invalidOpacity });
+    const calls = [];
+    const chrome = createWindowChromeController({
+      platform,
+      bridge: {
+        invoke: () => {},
+        appWindow: null,
+        setIgnoreCursorEvents: () => {},
+        async setWindowSurface(payload) {
+          calls.push(payload);
+          return 'liquid';
+        },
+      },
+      windowUI: { mode: 'panel', transitioning: false },
+      getState: () => state,
+      save: () => {},
+      render: () => {},
+      doc,
+    });
+
+    chrome.applyWindowChrome();
+    await flushMicrotasks();
+    assert.equal(doc.documentElement.style.getPropertyValue('--opacity'), '0.7');
+    assert.equal(calls[0].opacity, 0.7);
+  }
+});

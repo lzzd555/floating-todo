@@ -1,6 +1,7 @@
 /* Settings panel, detail editor dialog, and task row context menu. */
 import { DAY_KEYS, DAY_TITLE, ICONS, esc, hexToRgb, rgbToHex } from './shared.js';
 import { openModal } from './modal.js';
+import { normalizeOpacity } from './task-actions.js';
 
 let activeMenuCleanup = null;
 let openSettingsModal = null;
@@ -143,6 +144,17 @@ export function syncOpenSettingsSwitches(settings) {
   setSwitchState(overlay.querySelector('[data-s="showOnDesktop"]'), settings.showOnDesktop);
 }
 
+export function syncOpenSettingsSurface(showShadowToggle) {
+  if (!openSettingsModal) return;
+  const { overlay } = openSettingsModal;
+  if (!overlay.isConnected) {
+    openSettingsModal = null;
+    return;
+  }
+  const shadowRow = overlay.querySelector('[data-shadow-row]');
+  if (shadowRow) shadowRow.hidden = !showShadowToggle;
+}
+
 export function openSettings({
   getState,
   platform,
@@ -151,6 +163,7 @@ export function openSettings({
   classificationUI,
   updateChecker,
   resolvedSurfaceStyle,
+  shouldShowShadowToggle,
   save,
   applyWindowChrome,
   render,
@@ -161,13 +174,15 @@ export function openSettings({
 }) {
   const reopen = () => openSettings({
     getState, platform, bridge, syncStore, classificationUI, updateChecker,
-    resolvedSurfaceStyle, save, applyWindowChrome, render,
+    resolvedSurfaceStyle, shouldShowShadowToggle, save, applyWindowChrome, render,
     openLanSettings, openSyncSettings, confirmImport, onImportComplete,
   });
 
   const s = getState().settings;
-  const surface = resolvedSurfaceStyle();
-  const opacity = Number.isFinite(Number(s.opacity)) ? Number(s.opacity) : 0.7;
+  const showShadowToggle = typeof shouldShowShadowToggle === 'function'
+    ? shouldShowShadowToggle()
+    : resolvedSurfaceStyle() === 'flat';
+  const opacity = normalizeOpacity(s.opacity);
   const bgHex = s.customBg ? rgbToHex(s.customBg) : '#dceaff';
   const shadowOn = s.shadowEnabled !== false;
   const remindersOn = s.remindersEnabled !== false;
@@ -201,7 +216,7 @@ export function openSettings({
         <div class="set-row"><span>透明度</span><span class="set-muted" data-opacity-label>${Math.round(opacity * 100)}%</span></div>
         <input type="range" id="op-range" min="0.2" max="0.95" step="0.01" value="${opacity}"/>
       </div>
-      <div class="set-row" data-shadow-row ${surface === 'flat' ? '' : 'hidden'}><span>窗口阴影</span>${switchHtml({ key: 'shadowEnabled', label: '窗口阴影', on: shadowOn })}</div>`}
+      <div class="set-row" data-shadow-row ${showShadowToggle ? '' : 'hidden'}><span>窗口阴影</span>${switchHtml({ key: 'shadowEnabled', label: '窗口阴影', on: shadowOn })}</div>`}
     </section>
     <section class="settings-group" aria-labelledby="settings-categories-title">
       <h3 id="settings-categories-title">分类</h3>
@@ -355,7 +370,7 @@ export function openSettings({
 
   overlay.querySelector('#op-range')?.addEventListener('input', (e) => {
     const state = getState();
-    state.settings.opacity = parseFloat(e.target.value);
+    state.settings.opacity = normalizeOpacity(e.target.value);
     const labelEl = overlay.querySelector('[data-opacity-label]');
     if (labelEl) labelEl.textContent = `${Math.round(state.settings.opacity * 100)}%`;
     applyWindowChrome();

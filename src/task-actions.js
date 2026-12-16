@@ -5,6 +5,13 @@ import { dateInZone, shiftDate } from './sync-model.js';
 
 export const DEFAULT_OPACITY = 0.7;
 
+export function normalizeOpacity(value, fallback = DEFAULT_OPACITY) {
+  if (typeof value !== 'number' && typeof value !== 'string') return fallback;
+  if (typeof value === 'string' && value.trim() === '') return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
 export function createDefaultState({
   today = dateInZone(DEFAULT_TIME_ZONE),
 } = {}) {

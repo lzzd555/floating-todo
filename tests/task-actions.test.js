@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_OPACITY,
+  normalizeOpacity,
   createDefaultState,
   addTask,
   toggleTask,
@@ -23,6 +25,17 @@ test('createDefaultState initializes 70% opacity, shadowEnabled, remindersEnable
   assert.equal(s.settings.shadowEnabled, true);
   assert.equal(s.settings.remindersEnabled, true);
   assert.equal(s.lastActiveDate, '2026-10-20');
+});
+
+test('normalizeOpacity guards null, undefined, blank strings, booleans, and non-finite values', () => {
+  assert.equal(DEFAULT_OPACITY, 0.7);
+  for (const invalid of [null, undefined, '', '   ', '\t\n', false, true, [], {}, NaN, Infinity, -Infinity, 'abc']) {
+    assert.equal(normalizeOpacity(invalid), 0.7);
+  }
+  assert.equal(normalizeOpacity(0.2), 0.2);
+  assert.equal(normalizeOpacity('0.35'), 0.35);
+  assert.equal(normalizeOpacity(' 0.85 '), 0.85);
+  assert.equal(normalizeOpacity(0.95), 0.95);
 });
 
 test('task CRUD, move, toggle stable-sort, and filtered clearCompleted work cleanly', () => {

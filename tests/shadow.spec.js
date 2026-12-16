@@ -238,3 +238,95 @@ test('older macOS without NSGlassEffectView degrades gracefully to flat shadow',
   await expect(page.locator('.settings [data-surface]')).toHaveCount(0);
   await expect(page.locator('[data-shadow-row]')).toBeVisible();
 });
+
+test('opening Settings while macOS Liquid Glass IPC is pending never flashes shadow toggle and syncs on settle', async ({ page }) => {
+  const rawDoc = JSON.stringify(buildDoc());
+  await page.addInitScript(({ key, rawDoc }) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+      configurable: true,
+    });
+    if (!localStorage.getItem(key)) localStorage.setItem(key, rawDoc);
+    window.__surfaceResolvers = [];
+    window.__TAURI_INTERNALS__ = {};
+    window.__TAURI__ = {
+      core: {
+        invoke: (cmd, args) => {
+          if (cmd === 'set_window_surface') {
+            return new Promise((resolve) => {
+              window.__surfaceResolvers.push(resolve);
+            });
+          }
+          if (cmd === 'storage_load') return Promise.resolve(localStorage.getItem(key));
+          if (cmd === 'storage_save') { localStorage.setItem(key, args.json); return Promise.resolve(1); }
+          if (cmd === 'take_pending_deep_links') return Promise.resolve([]);
+          return Promise.resolve(null);
+        },
+      },
+    };
+  }, { key: CACHE_KEY, rawDoc });
+
+  await page.goto('/');
+  await expect(page.locator('.row')).toBeVisible();
+
+  // Open Settings BEFORE set_window_surface resolves: shadow toggle must already be hidden on macOS.
+  await settings(page);
+  await expect(page.locator('[data-shadow-row]')).toBeHidden();
+
+  // Resolve to 'liquid': stays hidden and html reflects liquid surface.
+  await page.evaluate(() => {
+    while (window.__surfaceResolvers.length) window.__surfaceResolvers.shift()('liquid');
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'liquid');
+  await expect(page.locator('[data-shadow-row]')).toBeHidden();
+});
+
+test('opening Settings while older macOS fallback IPC is pending reveals shadow toggle automatically on flat settle', async ({ page }) => {
+  const rawDoc = JSON.stringify(buildDoc());
+  await page.addInitScript(({ key, rawDoc }) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+      configurable: true,
+    });
+    if (!localStorage.getItem(key)) localStorage.setItem(key, rawDoc);
+    window.__surfaceResolvers = [];
+    window.__TAURI_INTERNALS__ = {};
+    window.__TAURI__ = {
+      core: {
+        invoke: (cmd, args) => {
+          if (cmd === 'set_window_surface') {
+            return new Promise((resolve) => {
+              window.__surfaceResolvers.push(resolve);
+            });
+          }
+          if (cmd === 'storage_load') return Promise.resolve(localStorage.getItem(key));
+          if (cmd === 'storage_save') { localStorage.setItem(key, args.json); return Promise.resolve(1); }
+          if (cmd === 'take_pending_deep_links') return Promise.resolve([]);
+          return Promise.resolve(null);
+        },
+      },
+    };
+  }, { key: CACHE_KEY, rawDoc });
+
+  await page.goto('/');
+  await expect(page.locator('.row')).toBeVisible();
+
+  await settings(page);
+  await expect(page.locator('[data-shadow-row]')).toBeHidden();
+
+  // Resolve to 'flat' (macOS < 26 fallback): open Settings syncs live without reopening.
+  await page.evaluate(() => {
+    while (window.__surfaceResolvers.length) window.__surfaceResolvers.shift()('flat');
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'flat');
+  await expect(page.locator('[data-shadow-row]')).toBeVisible();
+});
+
+test('null or blank persisted opacity falls back to 70% instead of 0% in Settings and chrome', async ({ page }) => {
+  await boot(page, { opacity: null });
+  const cssOpacity = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--opacity').trim());
+  expect(cssOpacity).toBe('0.7');
+  await settings(page);
+  await expect(page.locator('[data-opacity-label]')).toHaveText('70%');
+  await expect(page.locator('#op-range')).toHaveValue('0.7');
+});
