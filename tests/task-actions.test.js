@@ -16,9 +16,10 @@ import {
   unpinRecurringTask,
 } from '../src/task-actions.js';
 
-test('createDefaultState initializes explicit remindersEnabled and shadowEnabled defaults', () => {
-  const s = createDefaultState({ defaultSurface: 'flat', today: '2026-10-20' });
-  assert.equal(s.settings.surfaceStyle, 'flat');
+test('createDefaultState initializes 70% opacity, shadowEnabled, remindersEnabled, and omits legacy surfaceStyle', () => {
+  const s = createDefaultState({ today: '2026-10-20' });
+  assert.equal(s.settings.opacity, 0.7);
+  assert.equal('surfaceStyle' in s.settings, false);
   assert.equal(s.settings.shadowEnabled, true);
   assert.equal(s.settings.remindersEnabled, true);
   assert.equal(s.lastActiveDate, '2026-10-20');

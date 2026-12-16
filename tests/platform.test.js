@@ -7,7 +7,7 @@ test('detectPlatform identifies macOS, Windows, Android, iOS, iPadOS desktop-UA,
   assert.equal(mac.os, 'macos');
   assert.equal(mac.isMac, true);
   assert.equal(mac.isMobile, false);
-  assert.equal(mac.defaultSurfaceStyle, 'glass');
+  assert.equal(mac.defaultSurfaceStyle, 'liquid');
   assert.equal(mac.shortcutLabel, '⌘⇧Space');
 
   const ipadDesktopUa = detectPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 });
@@ -37,10 +37,12 @@ test('detectPlatform identifies macOS, Windows, Android, iOS, iPadOS desktop-UA,
   const linux = detectPlatform({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' });
   assert.equal(linux.os, 'linux');
   assert.equal(linux.isDesktop, true);
+  assert.equal(linux.defaultSurfaceStyle, 'flat');
 
   const web = detectPlatform({ userAgent: '', platform: '' });
   assert.equal(web.os, 'web');
   assert.equal(web.isDesktop, true);
+  assert.equal(web.defaultSurfaceStyle, 'flat');
 });
 
 test('applyPlatformClasses applies platform-mobile and platform-<os> classes', () => {
@@ -97,7 +99,7 @@ test('mobile bridge strictly blocks desktop-only window APIs while syncing nativ
 
   // Mobile DOES invoke set_window_surface so native status bar & backing color sync with theme/customBg.
   const surfaceResult = await bridge.setWindowSurface({
-    vibrancy: false,
+    liquidGlass: false,
     surface: 'flat',
     theme: 'dark',
     radius: 24,
@@ -105,9 +107,10 @@ test('mobile bridge strictly blocks desktop-only window APIs while syncing nativ
     opacity: 1,
     customBg: '#112233',
   });
-  assert.equal(surfaceResult, 'off');
+  assert.equal(surfaceResult, 'flat');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].cmd, 'set_window_surface');
+  assert.equal(calls[0].args.liquidGlass, false);
   assert.equal(calls[0].args.theme, 'dark');
   assert.equal(calls[0].args.customBg, '#112233');
 });

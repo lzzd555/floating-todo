@@ -1,41 +1,40 @@
-//! macOS native behind-window frosted glass (`NSVisualEffectView`) surface management.
+//! macOS native Liquid Glass (`NSGlassEffectView`) surface management.
 //!
-//! Why `NSVisualEffectView` (at full `alphaValue = 1.0`) is used across all macOS versions,
-//! including macOS 26/27 (Tahoe+):
-//! 1. Setting `alphaValue < 1.0` on a view containing a `CABackdropLayer` (`NSVisualEffectView`
-//!    or `NSGlassEffectView`) triggers Core Animation offscreen group-opacity compositing
-//!    (`allowsGroupOpacity = true`), which isolates the backdrop layer from the WindowServer
-//!    framebuffer and turns translucency into a flat, opaque-looking gray fill.
-//! 2. `NSVisualEffectView` with `BehindWindow` blending registers the WindowServer backdrop
-//!    group (`NSCGSWindowBehindWindowCaptureBackdropGroup`) and supports `NSVisualEffectState::Active`,
-//!    keeping translucency live even when this `Accessory` floating widget is not the key window.
-//!    By contrast, `NSGlassEffectView` uses an `owningContext` backdrop namespace, has no
-//!    always-active state, and dims to a heavier opaque appearance when inactive.
-//! 3. Translucency intensity from the opacity slider is modulated purely in the transparent
-//!    `WKWebView` CSS tint overlay so real behind-window blur stays active across 20%–95%.
+//! - macOS 26/27+ (Tahoe and newer): attaches a native `NSGlassEffectView` loaded dynamically
+//!   via the Objective-C runtime with explicit `respondsToSelector:` checks so builds remain
+//!   compatible across SDK versions.
+//! - Keeps `NSGlassEffectView` at full `alphaValue = 1.0` with `NSGlassEffectViewStyleClear`
+//!   (`1`) and `tintColor = nil` so Core Animation never flattens its `CABackdropLayer` into an
+//!   offscreen group-opacity pass (`allowsGroupOpacity = true`) and never saturates neutral
+//!   tints; controllable translucency across `20%–95%` (default `70%`) is modulated smoothly in
+//!   the transparent `WKWebView` CSS tint overlay above the glass view.
+//! - Older macOS without `NSGlassEffectView`: returns `"flat"` so the frontend gracefully uses
+//!   flat shadow styling with CSS alpha transparency (frosted-glass `NSVisualEffectView` is not
+//!   used).
 
 use objc2::{
     msg_send,
-    rc::Retained,
-    runtime::{AnyClass, AnyObject},
-    sel, ClassType,
+    rc::{Allocated, Retained},
+    runtime::AnyClass,
+    sel,
 };
-use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSColor, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowOrderingMode,
-};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSColor, NSView, NSWindow, NSWindowOrderingMode};
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use tauri::WebviewWindow;
 
 use crate::desktop::parse_theme;
 
-/// Native backdrop views must stay at full opacity (`1.0`) so Core Animation does not flatten
-/// their `CABackdropLayer` into an offscreen group-opacity pass.
-const BACKDROP_VIEW_ALPHA: f64 = 1.0;
+/// `NSGlassEffectViewStyleClear` preserves full behind-window Liquid Glass refraction and gives
+/// the widest smooth translucency range when combined with the transparent WebView tint layer.
+const GLASS_STYLE_CLEAR: isize = 1;
+
+/// `NSGlassEffectView` must remain at full `alphaValue = 1.0` so Core Animation keeps its
+/// `CABackdropLayer` window-server-aware and preserves specular Liquid Glass edge refraction.
+const GLASS_VIEW_ALPHA: f64 = 1.0;
 
 pub async fn apply_surface(
     window: &WebviewWindow,
-    vibrancy: bool,
+    liquid_glass: bool,
     theme: &str,
     radius: f64,
     inset: f64,
@@ -49,7 +48,7 @@ pub async fn apply_surface(
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
     window
         .run_on_main_thread(move || {
-            let result = unsafe { apply_on_main_thread(&win, vibrancy, radius, inset) };
+            let result = unsafe { apply_on_main_thread(&win, liquid_glass, radius, inset) };
             let _ = tx.send(result);
         })
         .map_err(|error| error.to_string())?;
@@ -82,11 +81,11 @@ unsafe fn glass_effect_class() -> Option<&'static AnyClass> {
 
 unsafe fn apply_on_main_thread(
     window: &WebviewWindow,
-    vibrancy: bool,
+    liquid_glass: bool,
     radius: f64,
     inset: f64,
 ) -> Result<String, String> {
-    let mtm = MainThreadMarker::new()
+    let _mtm = MainThreadMarker::new()
         .ok_or_else(|| "apply_surface must run on macOS main thread".to_string())?;
     let raw_ns_window = window.ns_window().map_err(|error| error.to_string())?;
     if raw_ns_window.is_null() {
@@ -102,32 +101,34 @@ unsafe fn apply_on_main_thread(
 
     let glass_cls = glass_effect_class();
 
-    if !vibrancy {
-        remove_surface_views(&content_view, glass_cls);
+    if !liquid_glass {
+        remove_glass_views(&content_view, glass_cls);
         ns_window.invalidateShadow();
         return Ok("flat".to_string());
     }
 
-    let Some(frame) = compute_inset_frame(content_view.bounds(), inset) else {
-        remove_surface_views(&content_view, glass_cls);
+    // Older macOS (< 26) without NSGlassEffectView degrades gracefully to flat shadow.
+    let Some(cls) = glass_cls else {
         ns_window.invalidateShadow();
         return Ok("flat".to_string());
     };
+
+    let Some(frame) = compute_inset_frame(content_view.bounds(), inset) else {
+        remove_glass_views(&content_view, Some(cls));
+        ns_window.invalidateShadow();
+        return Ok("pending".to_string());
+    };
     let corner = radius.max(0.0);
 
-    // Reuse an existing NSVisualEffectView in-place and prune any duplicates or legacy NSGlassEffectView.
-    let existing =
-        find_and_prune_surface_views(&content_view, NSVisualEffectView::class(), glass_cls);
-    let effect_view: Retained<NSVisualEffectView> = match existing {
-        // SAFETY: `find_and_prune_surface_views` verified `isKindOfClass(NSVisualEffectView::class())`.
-        Some(view) => Retained::cast_unchecked::<NSVisualEffectView>(view),
+    let glass_view: Retained<NSView> = match find_and_prune_glass_views(&content_view, cls) {
+        Some(view) => view,
         None => {
-            let view = NSVisualEffectView::initWithFrame(mtm.alloc(), frame);
+            let alloc: Allocated<NSView> = msg_send![cls, alloc];
+            let view: Retained<NSView> = msg_send![alloc, initWithFrame: frame];
             view.setAutoresizingMask(
                 NSAutoresizingMaskOptions::ViewWidthSizable
                     | NSAutoresizingMaskOptions::ViewHeightSizable,
             );
-            view.setWantsLayer(true);
             content_view.addSubview_positioned_relativeTo(
                 &view,
                 NSWindowOrderingMode::Below,
@@ -137,60 +138,54 @@ unsafe fn apply_on_main_thread(
         }
     };
 
-    effect_view.setMaterial(NSVisualEffectMaterial::HUDWindow);
-    effect_view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-    effect_view.setState(NSVisualEffectState::Active);
-    effect_view.setAlphaValue(BACKDROP_VIEW_ALPHA);
-    effect_view.setFrame(frame);
-
+    glass_view.setFrame(frame);
     let responds_corner: bool =
-        msg_send![&*effect_view, respondsToSelector: sel!(setCornerRadius:)];
+        msg_send![&*glass_view, respondsToSelector: sel!(setCornerRadius:)];
     if responds_corner {
-        let () = msg_send![&*effect_view, setCornerRadius: corner];
+        let () = msg_send![&*glass_view, setCornerRadius: corner];
     }
-    let layer: *mut AnyObject = msg_send![&*effect_view, layer];
-    if !layer.is_null() {
-        if !responds_corner {
-            let () = msg_send![layer, setCornerRadius: corner];
-        }
-        let () = msg_send![layer, setMasksToBounds: true];
+    let responds_style: bool = msg_send![&*glass_view, respondsToSelector: sel!(setStyle:)];
+    if responds_style {
+        let () = msg_send![&*glass_view, setStyle: GLASS_STYLE_CLEAR];
     }
+    let responds_tint: bool = msg_send![&*glass_view, respondsToSelector: sel!(setTintColor:)];
+    if responds_tint {
+        let () = msg_send![&*glass_view, setTintColor: std::ptr::null::<NSColor>()];
+    }
+    glass_view.setAlphaValue(GLASS_VIEW_ALPHA);
     ns_window.invalidateShadow();
 
-    Ok("vibrancy".to_string())
+    Ok("liquid".to_string())
 }
 
-unsafe fn remove_surface_views(content_view: &NSView, glass_cls: Option<&AnyClass>) {
+unsafe fn remove_glass_views(content_view: &NSView, glass_cls: Option<&AnyClass>) {
+    let Some(cls) = glass_cls else {
+        return;
+    };
     let subviews = content_view.subviews();
     for i in (0..subviews.count()).rev() {
         let subview = subviews.objectAtIndex(i);
-        let is_visual_effect = subview.isKindOfClass(NSVisualEffectView::class());
-        let is_glass = glass_cls.is_some_and(|cls| subview.isKindOfClass(cls));
-        if is_visual_effect || is_glass {
+        if subview.isKindOfClass(cls) {
             subview.removeFromSuperview();
         }
     }
 }
 
-/// Finds one existing subview of `keep_class` to reuse in-place, removing any
-/// duplicates of `keep_class` and any subviews of `remove_other_class`.
-unsafe fn find_and_prune_surface_views(
+/// Finds one existing `NSGlassEffectView` subview to reuse in-place and removes duplicates.
+unsafe fn find_and_prune_glass_views(
     content_view: &NSView,
-    keep_class: &AnyClass,
-    remove_other_class: Option<&AnyClass>,
+    glass_cls: &AnyClass,
 ) -> Option<Retained<NSView>> {
     let subviews = content_view.subviews();
     let mut kept: Option<Retained<NSView>> = None;
     for i in (0..subviews.count()).rev() {
         let subview = subviews.objectAtIndex(i);
-        if subview.isKindOfClass(keep_class) {
+        if subview.isKindOfClass(glass_cls) {
             if kept.is_none() {
                 kept = Some(subview);
             } else {
                 subview.removeFromSuperview();
             }
-        } else if remove_other_class.is_some_and(|cls| subview.isKindOfClass(cls)) {
-            subview.removeFromSuperview();
         }
     }
     kept
@@ -201,8 +196,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn backdrop_view_alpha_stays_opaque_for_live_windowserver_blur() {
-        assert!((BACKDROP_VIEW_ALPHA - 1.0).abs() < f64::EPSILON);
+    fn liquid_glass_uses_clear_style_and_full_alpha() {
+        assert_eq!(GLASS_STYLE_CLEAR, 1);
+        assert!((GLASS_VIEW_ALPHA - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]

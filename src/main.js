@@ -55,7 +55,7 @@ const yesterdayStr = () => shiftDate(todayStr(), -1);
 
 /* ---------------- 状态初始化与持久化 ---------------- */
 
-let state = createDefaultState({ defaultSurface: platform.defaultSurfaceStyle, today: todayStr() });
+let state = createDefaultState({ today: todayStr() });
 syncStore = new SyncStore({
   invoke: (name, args) => bridge.invoke(name, args),
   native: platform.isNative,

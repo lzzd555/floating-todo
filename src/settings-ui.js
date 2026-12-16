@@ -167,6 +167,7 @@ export function openSettings({
 
   const s = getState().settings;
   const surface = resolvedSurfaceStyle();
+  const opacity = Number.isFinite(Number(s.opacity)) ? Number(s.opacity) : 0.7;
   const bgHex = s.customBg ? rgbToHex(s.customBg) : '#dceaff';
   const shadowOn = s.shadowEnabled !== false;
   const remindersOn = s.remindersEnabled !== false;
@@ -182,13 +183,6 @@ export function openSettings({
     </section>
     <section class="settings-group" aria-labelledby="settings-appearance-title">
       <h3 id="settings-appearance-title">外观</h3>
-      ${platform.isMobile ? '' : `<div>
-        <div class="settings-field-label">界面样式</div>
-        <div class="seg-control" role="group" aria-label="界面样式">
-          <button type="button" class="${surface === 'glass' ? 'on' : ''}" data-surface="glass">毛玻璃</button>
-          <button type="button" class="${surface === 'flat' ? 'on' : ''}" data-surface="flat">平面阴影</button>
-        </div>
-      </div>`}
       <div>
         <div class="settings-field-label">主题</div>
         <div class="seg-control">
@@ -204,8 +198,8 @@ export function openSettings({
         </div>
       </div>
       ${platform.isMobile ? '' : `<div>
-        <div class="set-row"><span>透明度</span><span class="set-muted" data-opacity-label>${Math.round(s.opacity * 100)}%</span></div>
-        <input type="range" id="op-range" min="0.2" max="0.95" step="0.01" value="${s.opacity}"/>
+        <div class="set-row"><span>透明度</span><span class="set-muted" data-opacity-label>${Math.round(opacity * 100)}%</span></div>
+        <input type="range" id="op-range" min="0.2" max="0.95" step="0.01" value="${opacity}"/>
       </div>
       <div class="set-row" data-shadow-row ${surface === 'flat' ? '' : 'hidden'}><span>窗口阴影</span>${switchHtml({ key: 'shadowEnabled', label: '窗口阴影', on: shadowOn })}</div>`}
     </section>
@@ -346,18 +340,6 @@ export function openSettings({
       save();
       applyWindowChrome();
       render();
-      return;
-    }
-
-    const sf = e.target.closest('button[data-surface]');
-    if (sf && overlay.contains(sf)) {
-      const state = getState();
-      state.settings.surfaceStyle = sf.dataset.surface;
-      overlay.querySelectorAll('button[data-surface]').forEach((b) => b.classList.toggle('on', b === sf));
-      const shadowRow = overlay.querySelector('[data-shadow-row]');
-      if (shadowRow) shadowRow.hidden = state.settings.surfaceStyle !== 'flat';
-      save();
-      applyWindowChrome();
       return;
     }
 

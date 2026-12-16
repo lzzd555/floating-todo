@@ -1,6 +1,7 @@
-/* Window chrome, native surface/theme sync (macOS Liquid Glass/Vibrancy,
+/* Window chrome, native surface/theme sync (macOS Liquid Glass,
  * Windows/Linux theme, iOS/Android status bar & backing color), and Windows desktop mode. */
 import { rgbToHex } from './shared.js';
+import { DEFAULT_OPACITY } from './task-actions.js';
 
 export function createWindowChromeController({
   platform,
@@ -19,32 +20,49 @@ export function createWindowChromeController({
   let inFlightSurfaceKey = null;
   let pendingNativeSurface = null;
   let pendingNativeSurfaceRetry = false;
+  let nativeGlassUnsupported = false;
+
+  function wantsNativeLiquidGlass() {
+    if (
+      !platform.isMac ||
+      platform.isMobile ||
+      !platform.isNative ||
+      !bridge.invoke ||
+      nativeGlassUnsupported
+    ) {
+      return false;
+    }
+    const mode = windowUI.mode;
+    return mode === 'panel' || mode === 'mini';
+  }
 
   function resolvedSurfaceStyle() {
-    if (platform.isMobile) return 'flat';
-    const value = getState().settings.surfaceStyle;
-    return value === 'flat' || value === 'glass' ? value : platform.defaultSurfaceStyle;
+    if (wantsNativeLiquidGlass() && doc.documentElement.dataset.nativeGlass === 'liquid') {
+      return 'liquid';
+    }
+    return 'flat';
   }
 
-  function wantsNativeVibrancy(surface) {
-    if (platform.isMobile) return false;
-    const mode = windowUI.mode;
-    return surface === 'glass' && (mode === 'panel' || mode === 'mini');
+  function resolvedOpacity(settings) {
+    if (platform.isMobile) return 1;
+    const value = Number(settings.opacity);
+    return Number.isFinite(value) ? value : DEFAULT_OPACITY;
   }
 
-  function buildNativeSurfaceRequest(surface) {
+  function buildNativeSurfaceRequest() {
     const settings = getState().settings;
     const mode = platform.isMobile ? 'panel' : windowUI.mode;
-    const vibrancy = wantsNativeVibrancy(surface);
+    const liquidGlass = wantsNativeLiquidGlass();
+    const surface = liquidGlass ? 'liquid' : 'flat';
     const radius = mode === 'mini' ? 18 : 24;
     const inset = 12;
     const theme = settings.appearance || 'system';
-    const opacity = platform.isMobile ? 1 : Number(settings.opacity ?? 0.78);
+    const opacity = resolvedOpacity(settings);
     const customBg = settings.customBg ? rgbToHex(settings.customBg, null) : null;
-    const key = `${vibrancy}|${surface}|${theme}|${mode}|${radius}|${inset}|${opacity.toFixed(2)}|${customBg ?? ''}`;
+    const key = `${liquidGlass}|${surface}|${theme}|${mode}|${radius}|${inset}|${opacity.toFixed(2)}|${customBg ?? ''}`;
     return {
       key,
-      payload: { vibrancy, surface, theme, radius, inset, opacity, customBg },
+      payload: { liquidGlass, surface, theme, radius, inset, opacity, customBg },
     };
   }
 
@@ -74,6 +92,7 @@ export function createWindowChromeController({
             lastNativeSurfaceKey = null;
             pendingNativeSurfaceRetry = false;
             root.dataset.nativeGlass = 'off';
+            root.dataset.surface = 'flat';
             return;
           }
           if (!platform.isMobile && windowUI.transitioning) {
@@ -85,38 +104,55 @@ export function createWindowChromeController({
           return;
         }
 
-        root.dataset.nativeGlass = applied;
-        if (platform.isMac && req.payload.vibrancy && applied === 'off') {
+        if (applied === 'liquid' && req.payload.liquidGlass) {
+          nativeGlassUnsupported = false;
+          root.dataset.nativeGlass = 'liquid';
+          root.dataset.surface = 'liquid';
+          lastNativeSurfaceKey = req.key;
+          pendingNativeSurfaceRetry = false;
+          return;
+        }
+
+        root.dataset.nativeGlass = 'off';
+        root.dataset.surface = 'flat';
+
+        if (platform.isMac && req.payload.liquidGlass && (applied === 'pending' || applied === 'off')) {
           lastNativeSurfaceKey = null;
           if (pendingNativeSurfaceRetry) {
             pendingNativeSurfaceRetry = false;
-            if (!windowUI.transitioning) {
-              const currentSurface = resolvedSurfaceStyle();
-              if (wantsNativeVibrancy(currentSurface)) {
-                syncNativeSurface(currentSurface);
-              }
+            if (!windowUI.transitioning && wantsNativeLiquidGlass()) {
+              syncNativeSurface();
             }
           }
-        } else {
-          lastNativeSurfaceKey = req.key;
-          pendingNativeSurfaceRetry = false;
+          return;
         }
+
+        if (platform.isMac && req.payload.liquidGlass && applied === 'flat') {
+          // Older macOS (< 26) without NSGlassEffectView degrades gracefully to flat shadow.
+          nativeGlassUnsupported = true;
+          lastNativeSurfaceKey = buildNativeSurfaceRequest().key;
+          pendingNativeSurfaceRetry = false;
+          return;
+        }
+        lastNativeSurfaceKey = req.key;
+        pendingNativeSurfaceRetry = false;
       });
   }
 
-  function syncNativeSurface(surface) {
+  function syncNativeSurface() {
     const root = doc.documentElement;
     if (!platform.isNative || !bridge.invoke) {
       pendingNativeSurface = null;
       pendingNativeSurfaceRetry = false;
       lastNativeSurfaceKey = null;
       root.dataset.nativeGlass = 'off';
+      root.dataset.surface = 'flat';
       return;
     }
     // Wait for desktop window bounds to settle during mode transitions before sizing native glass.
     if (!platform.isMobile && windowUI.transitioning) return;
 
-    const req = buildNativeSurfaceRequest(surface);
+    const req = buildNativeSurfaceRequest();
     if (nativeSurfaceInFlight) {
       if (pendingNativeSurface) {
         if (pendingNativeSurface.key === req.key) return;
@@ -135,16 +171,14 @@ export function createWindowChromeController({
   function retryNativeSurfaceOnResize() {
     if (!platform.isMac || !platform.isNative || !bridge.invoke) return;
     if (windowUI.transitioning) return;
-    const surface = resolvedSurfaceStyle();
-    if (!wantsNativeVibrancy(surface)) return;
+    if (!wantsNativeLiquidGlass()) return;
     if (nativeSurfaceInFlight) {
       pendingNativeSurfaceRetry = true;
       return;
     }
-    const activeGlass = doc.documentElement.dataset.nativeGlass;
-    if (activeGlass !== 'vibrancy' && activeGlass !== 'liquid') {
+    if (doc.documentElement.dataset.nativeGlass !== 'liquid') {
       lastNativeSurfaceKey = null;
-      syncNativeSurface(surface);
+      syncNativeSurface();
     }
   }
 
@@ -192,10 +226,11 @@ export function createWindowChromeController({
     const root = doc.documentElement;
     const settings = getState().settings;
     const surface = resolvedSurfaceStyle();
+    const opacity = resolvedOpacity(settings);
     root.dataset.theme = settings.appearance;
     root.dataset.surface = surface;
     root.dataset.shadow = settings.shadowEnabled !== false ? 'on' : 'off';
-    root.style.setProperty('--opacity', platform.isMobile ? '1' : settings.opacity);
+    root.style.setProperty('--opacity', String(opacity));
     if (settings.customBg) {
       root.style.setProperty('--panel-top', settings.customBg);
       root.style.setProperty('--panel-bottom', settings.customBg);
@@ -203,7 +238,7 @@ export function createWindowChromeController({
       root.style.removeProperty('--panel-top');
       root.style.removeProperty('--panel-bottom');
     }
-    syncNativeSurface(surface);
+    syncNativeSurface();
     if (!platform.isMobile) {
       bridge.setIgnoreCursorEvents(!!settings.clickThrough);
       applyWindowMode();

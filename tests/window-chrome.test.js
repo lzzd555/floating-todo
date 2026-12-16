@@ -37,8 +37,7 @@ function createTestState(overrides = {}) {
   return {
     settings: {
       appearance: 'system',
-      surfaceStyle: 'glass',
-      opacity: 0.78,
+      opacity: 0.7,
       shadowEnabled: true,
       clickThrough: false,
       alwaysOnTop: true,
@@ -49,17 +48,18 @@ function createTestState(overrides = {}) {
   };
 }
 
-test('window chrome syncs macOS vibrancy in panel/mini, disables in flat/quick, and retries after transient off', async () => {
+test('window chrome syncs macOS Liquid Glass in panel/mini, disables in quick, ignores legacy surfaceStyle, and retries after pending', async () => {
   const platform = detectPlatform({
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
     platform: 'MacIntel',
     hasTauriInternals: true,
   });
   const doc = createFakeDoc();
-  const state = createTestState();
+  // Even if stale legacy surfaceStyle='flat' is present, macOS defaults automatically to Liquid Glass.
+  const state = createTestState({ surfaceStyle: 'flat' });
   const windowUI = { mode: 'panel', transitioning: false };
   const surfaceCalls = [];
-  let nextApplied = 'off'; // Simulate transient degenerate bounds on initial startup.
+  let nextApplied = 'pending'; // Simulate transient degenerate bounds on initial startup.
 
   const bridge = {
     invoke: () => {},
@@ -81,61 +81,108 @@ test('window chrome syncs macOS vibrancy in panel/mini, disables in flat/quick, 
     doc,
   });
 
-  // 1. First sync returns 'off' transiently while vibrancy=true -> cache must clear to allow retry.
+  // 1. First sync returns 'pending' transiently -> cache clears to allow retry, DOM stays flat safely.
   chrome.applyWindowChrome();
   await flushMicrotasks();
   assert.equal(surfaceCalls.length, 1);
-  assert.equal(surfaceCalls[0].vibrancy, true);
+  assert.equal(surfaceCalls[0].liquidGlass, true);
+  assert.equal(surfaceCalls[0].surface, 'liquid');
   assert.equal(surfaceCalls[0].radius, 24);
+  assert.equal(surfaceCalls[0].opacity, 0.7);
   assert.equal(doc.documentElement.dataset.nativeGlass, 'off');
+  assert.equal(doc.documentElement.dataset.surface, 'flat');
 
-  // 2. Retry with identical settings now succeeds with 'vibrancy'.
-  nextApplied = 'vibrancy';
+  // 2. Retry with identical settings now succeeds with 'liquid'.
+  nextApplied = 'liquid';
   chrome.applyWindowChrome();
   await flushMicrotasks();
   assert.equal(surfaceCalls.length, 2);
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
-  assert.equal(doc.documentElement.style.getPropertyValue('--opacity'), '0.78');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
+  assert.equal(chrome.resolvedSurfaceStyle(), 'liquid');
+  assert.equal(doc.documentElement.style.getPropertyValue('--opacity'), '0.7');
 
   // 3. Redundant call with identical settings is deduplicated once applied.
   chrome.applyWindowChrome();
   await flushMicrotasks();
   assert.equal(surfaceCalls.length, 2);
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
 
-  // 4. Opacity change updates CSS var and syncs native surface without losing vibrancy.
+  // 4. Opacity change updates CSS var and syncs native surface without losing Liquid Glass.
   state.settings.opacity = 0.35;
   chrome.applyWindowChrome();
   await flushMicrotasks();
   assert.equal(surfaceCalls.length, 3);
   assert.equal(surfaceCalls[2].opacity, 0.35);
   assert.equal(doc.documentElement.style.getPropertyValue('--opacity'), '0.35');
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
 
-  // 5. Mini mode uses 18px corner radius with vibrancy enabled; quick mode disables native vibrancy.
+  // 5. Mini mode uses 18px corner radius with Liquid Glass; quick mode switches to flat without native glass.
   windowUI.mode = 'mini';
   chrome.applyWindowChrome();
   await flushMicrotasks();
-  assert.equal(surfaceCalls.at(-1).vibrancy, true);
+  assert.equal(surfaceCalls.at(-1).liquidGlass, true);
   assert.equal(surfaceCalls.at(-1).radius, 18);
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
 
   windowUI.mode = 'quick';
-  nextApplied = 'off';
+  nextApplied = 'flat';
   chrome.applyWindowChrome();
   await flushMicrotasks();
-  assert.equal(surfaceCalls.at(-1).vibrancy, false);
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'off');
-
-  // 6. Switching to flat mode in panel disables vibrancy and stays off.
-  windowUI.mode = 'panel';
-  state.settings.surfaceStyle = 'flat';
-  chrome.applyWindowChrome();
-  await flushMicrotasks();
-  assert.equal(surfaceCalls.at(-1).vibrancy, false);
+  assert.equal(surfaceCalls.at(-1).liquidGlass, false);
+  assert.equal(surfaceCalls.at(-1).surface, 'flat');
   assert.equal(doc.documentElement.dataset.surface, 'flat');
   assert.equal(doc.documentElement.dataset.nativeGlass, 'off');
 });
 
-test('resize overlapping in-flight startup request triggers retry once transient off settles', async () => {
+test('older macOS without NSGlassEffectView degrades gracefully to flat shadow without resize retry spam', async () => {
+  const platform = detectPlatform({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+    hasTauriInternals: true,
+  });
+  const doc = createFakeDoc();
+  const state = createTestState();
+  const windowUI = { mode: 'panel', transitioning: false };
+  const calls = [];
+
+  const bridge = {
+    invoke: () => {},
+    appWindow: null,
+    setIgnoreCursorEvents: () => {},
+    async setWindowSurface(payload) {
+      calls.push(payload);
+      return 'flat';
+    },
+  };
+
+  const chrome = createWindowChromeController({
+    platform,
+    bridge,
+    windowUI,
+    getState: () => state,
+    save: () => {},
+    render: () => {},
+    doc,
+  });
+
+  chrome.applyWindowChrome();
+  await flushMicrotasks();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].liquidGlass, true);
+  assert.equal(doc.documentElement.dataset.surface, 'flat');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'off');
+  assert.equal(chrome.resolvedSurfaceStyle(), 'flat');
+
+  // Subsequent resize events and re-renders do not spam native IPC once macOS < 26 fallback is detected.
+  chrome.retryNativeSurfaceOnResize();
+  chrome.applyWindowChrome();
+  await flushMicrotasks();
+  assert.equal(calls.length, 1);
+});
+
+test('resize overlapping in-flight startup request triggers retry once transient pending settles', async () => {
   const platform = detectPlatform({
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
     platform: 'MacIntel',
@@ -171,27 +218,24 @@ test('resize overlapping in-flight startup request triggers retry once transient
     doc,
   });
 
-  // Initial startup request is in flight (dataset.nativeGlass is not yet set).
   chrome.applyWindowChrome();
   assert.equal(pending.length, 1);
   assert.equal(inFlight, 1);
 
-  // Resize fires BEFORE initial request resolves -> queues retry without issuing concurrent IPC.
   chrome.retryNativeSurfaceOnResize();
   assert.equal(pending.length, 1);
   assert.equal(maxInFlight, 1);
 
-  // Initial request resolves as transient 'off' -> queued resize retry fires immediately after settle.
-  pending[0].deferred.resolve('off');
+  pending[0].deferred.resolve('pending');
   await flushMicrotasks();
   assert.equal(pending.length, 2);
-  assert.equal(pending[1].payload.vibrancy, true);
+  assert.equal(pending[1].payload.liquidGlass, true);
   assert.equal(maxInFlight, 1);
 
-  // Retry succeeds -> vibrancy becomes active and later resizes do not spam IPC.
-  pending[1].deferred.resolve('vibrancy');
+  pending[1].deferred.resolve('liquid');
   await flushMicrotasks();
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
   assert.equal(inFlight, 0);
 
   chrome.retryNativeSurfaceOnResize();
@@ -199,19 +243,19 @@ test('resize overlapping in-flight startup request triggers retry once transient
   assert.equal(pending.length, 2);
 });
 
-test('serialized coalescing keeps native backdrop and DOM in sync across rapid ON -> OFF -> ON bursts', async () => {
+test('serialized coalescing keeps native Liquid Glass and DOM in sync across rapid panel -> quick -> panel bursts', async () => {
   const platform = detectPlatform({
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
     platform: 'MacIntel',
     hasTauriInternals: true,
   });
   const doc = createFakeDoc();
-  const state = createTestState({ surfaceStyle: 'glass' });
+  const state = createTestState();
   const windowUI = { mode: 'panel', transitioning: false };
   const calls = [];
   let inFlight = 0;
   let maxInFlight = 0;
-  let nativeBackdrop = 'off';
+  let nativeBackdrop = 'flat';
 
   const bridge = {
     invoke: () => {},
@@ -223,8 +267,7 @@ test('serialized coalescing keeps native backdrop and DOM in sync across rapid O
       const deferred = createDeferred();
       calls.push({ payload, deferred });
       return deferred.promise.then((applied) => {
-        // Model native AppKit backdrop mutation occurring when the IPC executes natively.
-        nativeBackdrop = payload.vibrancy ? applied : 'off';
+        nativeBackdrop = payload.liquidGlass ? applied : 'flat';
         return applied;
       }).finally(() => {
         inFlight -= 1;
@@ -242,56 +285,53 @@ test('serialized coalescing keeps native backdrop and DOM in sync across rapid O
     doc,
   });
 
-  // Scenario A: Rapid ON -> OFF -> ON while initial ON is still in flight.
-  chrome.applyWindowChrome(); // Dispatches ON #1
-  state.settings.surfaceStyle = 'flat';
-  chrome.applyWindowChrome(); // Coalesced in pending slot (OFF)
-  state.settings.surfaceStyle = 'glass';
-  chrome.applyWindowChrome(); // Overwrites pending slot with final ON
+  // Scenario A: Rapid panel -> quick -> panel while initial panel IPC is in flight.
+  chrome.applyWindowChrome(); // Dispatches panel #1
+  windowUI.mode = 'quick';
+  chrome.applyWindowChrome(); // Coalesced in pending slot (quick)
+  windowUI.mode = 'panel';
+  chrome.applyWindowChrome(); // Overwrites pending slot with final panel
 
-  // Strictly serialized: only ON #1 is in flight; OFF was never sent concurrently.
   assert.equal(calls.length, 1);
   assert.equal(maxInFlight, 1);
 
-  // Even if ON #1 resolves as transient 'off', superseded call does not overwrite DOM; pending ON #2 flushes next.
-  calls[0].deferred.resolve('off');
+  calls[0].deferred.resolve('pending');
   await flushMicrotasks();
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].payload.vibrancy, true);
+  assert.equal(calls[1].payload.liquidGlass, true);
   assert.equal(maxInFlight, 1);
 
-  calls[1].deferred.resolve('vibrancy');
+  calls[1].deferred.resolve('liquid');
   await flushMicrotasks();
-  assert.equal(nativeBackdrop, 'vibrancy');
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(nativeBackdrop, 'liquid');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
   assert.equal(inFlight, 0);
 
-  // Scenario B: Settled ON -> start OFF (in flight) -> rapidly switch back ON before OFF settles.
-  state.settings.surfaceStyle = 'flat';
-  chrome.applyWindowChrome(); // Dispatches OFF #3
-  state.settings.surfaceStyle = 'glass';
-  chrome.applyWindowChrome(); // Queued in pending slot; CANNOT race ahead of OFF #3!
+  // Scenario B: Settled panel -> start quick (in flight) -> rapidly switch back to panel before quick settles.
+  windowUI.mode = 'quick';
+  chrome.applyWindowChrome(); // Dispatches quick #3
+  windowUI.mode = 'panel';
+  chrome.applyWindowChrome(); // Queued in pending slot; CANNOT race ahead of quick #3!
 
   assert.equal(calls.length, 3);
-  assert.equal(calls[2].payload.vibrancy, false);
+  assert.equal(calls[2].payload.liquidGlass, false);
   assert.equal(maxInFlight, 1);
 
-  // OFF #3 executes natively and settles -> does NOT leave DOM stuck at 'off'; immediately flushes ON #4.
-  calls[2].deferred.resolve('off');
+  calls[2].deferred.resolve('flat');
   await flushMicrotasks();
   assert.equal(calls.length, 4);
-  assert.equal(calls[3].payload.vibrancy, true);
+  assert.equal(calls[3].payload.liquidGlass, true);
   assert.equal(maxInFlight, 1);
 
-  // ON #4 executes natively AFTER OFF #3 -> both native backdrop and DOM converge to 'vibrancy'.
-  calls[3].deferred.resolve('vibrancy');
+  calls[3].deferred.resolve('liquid');
   await flushMicrotasks();
-  assert.equal(nativeBackdrop, 'vibrancy');
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(nativeBackdrop, 'liquid');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
   assert.equal(maxInFlight, 1);
   assert.equal(inFlight, 0);
 
-  // Cache is warm at final ON key; redundant apply does not re-dispatch.
   chrome.applyWindowChrome();
   assert.equal(calls.length, 4);
 });
@@ -303,7 +343,7 @@ test('bridge rejection or synchronous throw never wedges the serialized native s
     hasTauriInternals: true,
   });
   const doc = createFakeDoc();
-  const state = createTestState({ surfaceStyle: 'glass', opacity: 0.78 });
+  const state = createTestState({ opacity: 0.7 });
   const windowUI = { mode: 'panel', transitioning: false };
   const calls = [];
   let mode = 'reject';
@@ -337,49 +377,51 @@ test('bridge rejection or synchronous throw never wedges the serialized native s
   chrome.applyWindowChrome(); // Queued behind #0
   assert.equal(calls.length, 1);
 
-  // Reject #0 -> queue must recover and flush #1 cleanly.
   calls[0].deferred.reject(new Error('ipc failure'));
   await flushMicrotasks();
   assert.equal(calls.length, 2);
   assert.equal(calls[1].payload.opacity, 0.5);
 
-  calls[1].deferred.resolve('vibrancy');
+  calls[1].deferred.resolve('liquid');
   await flushMicrotasks();
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
 
-  // Synchronous throw also settles cleanly without wedging future calls.
   mode = 'throw';
   state.settings.opacity = 0.4;
   chrome.applyWindowChrome();
   await flushMicrotasks();
   assert.equal(doc.documentElement.dataset.nativeGlass, 'off');
+  assert.equal(doc.documentElement.dataset.surface, 'flat');
 
   mode = 'resolve';
   chrome.applyWindowChrome();
   assert.equal(calls.length, 4);
-  calls[3].deferred.resolve('vibrancy');
+  calls[3].deferred.resolve('liquid');
   await flushMicrotasks();
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'liquid');
+  assert.equal(doc.documentElement.dataset.surface, 'liquid');
 });
 
-test('non-macOS platforms gate resize retry and avoid redundant native surface IPC in glass mode', async () => {
+test('Windows and Linux use flat shadow without native glass, ignore legacy surfaceStyle, and gate resize retry', async () => {
   for (const env of [
     { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'Win32', hasTauriInternals: true },
     { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', platform: 'Linux x86_64', hasTauriInternals: true },
   ]) {
     const platform = detectPlatform(env);
     const doc = createFakeDoc();
-    const state = createTestState({ surfaceStyle: 'glass' });
+    // Stale legacy frosted-glass preference must be completely ignored on Windows/Linux.
+    const state = createTestState({ surfaceStyle: 'glass', vibrancy: true });
     const windowUI = { mode: 'panel', transitioning: false };
-    let callCount = 0;
+    const calls = [];
 
     const bridge = {
       invoke: () => {},
       appWindow: null,
       setIgnoreCursorEvents: () => {},
-      async setWindowSurface() {
-        callCount += 1;
-        return 'off';
+      async setWindowSurface(payload) {
+        calls.push(payload);
+        return 'flat';
       },
     };
 
@@ -395,13 +437,15 @@ test('non-macOS platforms gate resize retry and avoid redundant native surface I
 
     chrome.applyWindowChrome();
     await flushMicrotasks();
-    assert.equal(callCount, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].liquidGlass, false);
+    assert.equal(calls[0].surface, 'flat');
+    assert.equal(doc.documentElement.dataset.surface, 'flat');
     assert.equal(doc.documentElement.dataset.nativeGlass, 'off');
 
-    // Neither resize retries nor redundant renders should re-emit setWindowSurface on Windows/Linux.
     chrome.retryNativeSurfaceOnResize();
     chrome.applyWindowChrome();
     await flushMicrotasks();
-    assert.equal(callCount, 1);
+    assert.equal(calls.length, 1);
   }
 });

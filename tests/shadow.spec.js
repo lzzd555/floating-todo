@@ -4,12 +4,12 @@ import { resolve } from 'node:path';
 import { newDocument, commitView, dateInZone } from '../src/sync-model.js';
 
 const CACHE_KEY = 'floating-todo/v3-preview';
-function buildDoc(extraSettings = {}) {
+function buildDoc(extraSettings = {}, { injectLegacy = null } = {}) {
   const doc = newDocument();
   const base = {
     schemaVersion: 3, selectedDay: 'today', projects: [], tags: [], colorCounters: { projects: 0, tags: 0 },
     itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] }, recurringItems: [],
-    settings: { appearance: 'light', opacity: 0.78 }, memo: { text: '', expanded: false }, lastActiveDate: dateInZone(),
+    settings: { appearance: 'light', opacity: 0.7 }, memo: { text: '', expanded: false }, lastActiveDate: dateInZone(),
   };
   const view = {
     ...base,
@@ -19,11 +19,14 @@ function buildDoc(extraSettings = {}) {
     settings: { ...base.settings, ...extraSettings },
   };
   commitView(doc, base, view);
+  if (injectLegacy) {
+    Object.assign(doc.local.settings, injectLegacy);
+  }
   return doc;
 }
 
-async function boot(page, extraSettings = {}) {
-  const rawDoc = JSON.stringify(buildDoc(extraSettings));
+async function boot(page, extraSettings = {}, options = {}) {
+  const rawDoc = JSON.stringify(buildDoc(extraSettings, options));
   await page.addInitScript(({ key, rawDoc }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, rawDoc);
     window.__TAURI__ = { core: { invoke: async (cmd, args) => {
@@ -37,21 +40,27 @@ async function settings(page) { await page.locator('[data-act="settings"]').clic
 async function closeSettings(page) { await page.locator('[data-s="close"]').click(); }
 const shadow = page => page.locator('.panel').evaluate(el => getComputedStyle(el).boxShadow);
 
-test('surface style defaults to glass on non-Windows, shadow toggle appears only in flat mode and persists', async ({ page }) => {
-  await boot(page);
-  await expect(page.locator('html')).toHaveAttribute('data-surface', 'glass');
+test('default opacity is 70%, surface switcher is hidden, legacy frosted-glass is migrated, and flat shadow persists', async ({ page }) => {
+  // Fresh boot (no pre-seeded storage) verifies true default opacity = 70% (0.7) and flat shadow on web/Windows.
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'flat');
   await expect(page.locator('html')).toHaveAttribute('data-shadow', 'on');
+  const defaultCssOpacity = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--opacity').trim());
+  expect(defaultCssOpacity).toBe('0.7');
   expect(await shadow(page)).not.toBe('none');
 
-  // Glass mode hides the flat-only shadow toggle.
   await settings(page);
-  await expect(page.locator('[data-shadow-row]')).toBeHidden();
-
-  // Switching to flat reveals the shadow toggle and removes backdrop blur.
-  await page.locator('[data-surface="flat"]').click();
-  await expect(page.locator('html')).toHaveAttribute('data-surface', 'flat');
+  // Zero user-facing surface/backdrop style selectors in Settings.
+  await expect(page.locator('.settings [data-surface]')).toHaveCount(0);
+  await expect(page.locator('.settings')).not.toContainText('界面样式');
+  await expect(page.locator('.settings')).not.toContainText('毛玻璃');
+  await expect(page.locator('.settings')).not.toContainText('液态玻璃');
+  await expect(page.locator('.settings')).not.toContainText('平面阴影');
+  // Opacity slider defaults to 70%.
+  await expect(page.locator('[data-opacity-label]')).toHaveText('70%');
+  await expect(page.locator('#op-range')).toHaveValue('0.7');
+  // Flat shadow toggle is visible and interactive.
   await expect(page.locator('[data-shadow-row]')).toBeVisible();
-
   const toggle = page.getByRole('switch', { name: '窗口阴影' });
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await toggle.click();
@@ -61,55 +70,80 @@ test('surface style defaults to glass on non-Windows, shadow toggle appears only
   await closeSettings(page); await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-surface', 'flat');
   await expect(page.locator('html')).toHaveAttribute('data-shadow', 'off');
-
-  await settings(page); await page.locator('[data-s="export"]').click();
-  const exported = await page.evaluate(() => JSON.parse(window.__backup).settings);
-  expect(exported.surfaceStyle).toBe('flat');
-  expect(exported.shadowEnabled).toBe(false);
-
-  await page.getByRole('switch', { name: '窗口阴影' }).click();
-  await page.evaluate(() => { window.__import = window.__backup; }); await page.locator('[data-s="import"]').click();
-  await page.locator('[data-import-confirm]').click();
-  await expect(page.locator('html')).toHaveAttribute('data-shadow', 'on');
 });
 
-test('rounded surface and overlays fit the transparent gutter in glass/flat light/dark and compact layouts', async ({ page }) => {
+test('legacy persisted frosted-glass preference is cleaned up on boot and excluded from backup export', async ({ page }) => {
+  await boot(page, {}, { injectLegacy: { surfaceStyle: 'glass', vibrancy: true } });
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'flat');
+
+  const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), CACHE_KEY);
+  expect('surfaceStyle' in stored.local.settings).toBe(false);
+  expect('vibrancy' in stored.local.settings).toBe(false);
+
+  await settings(page);
+  await page.locator('[data-s="export"]').click();
+  const exported = await page.evaluate(() => JSON.parse(window.__backup).settings);
+  expect('surfaceStyle' in exported).toBe(false);
+  expect('vibrancy' in exported).toBe(false);
+  expect(exported.opacity).toBe(0.7);
+});
+
+test('flat shadow opacity slider modulates card background alpha without frosted-glass blur', async ({ page }) => {
   await boot(page);
   const output = resolve('test-results/shadow-previews'); mkdirSync(output, { recursive: true });
-  for (const surface of ['glass', 'flat']) {
-    for (const theme of ['light', 'dark']) {
-      await settings(page);
-      await page.locator(`button[data-surface="${surface}"]`).click();
-      await page.locator(`[data-ap="${theme}"]`).click();
-      await closeSettings(page);
 
-      const panel = await page.locator('.panel').boundingBox();
-      expect(panel.x).toBe(12); expect(panel.y).toBe(12); expect(panel.width).toBe(316);
-      const metrics = await page.locator('.panel').evaluate(el => ({
-        radius: getComputedStyle(el).borderRadius,
-        clip: getComputedStyle(el, '::before').clipPath,
-        blur: getComputedStyle(el, '::before').backdropFilter,
-      }));
-      expect(metrics.radius).toBe('24px');
-      expect(metrics.clip).toBe('inset(0px round 24px)');
-      if (surface === 'glass') expect(metrics.blur).toContain('blur(28px)');
-      else expect(metrics.blur).toBe('none');
+  for (const theme of ['light', 'dark']) {
+    await settings(page);
+    await page.locator(`[data-ap="${theme}"]`).click();
+    await closeSettings(page);
 
-      await page.screenshot({ path: `${output}/${surface}-${theme}-on.png`, omitBackground: true });
-      await settings(page);
-      await expect(page.locator('.overlay')).toHaveCSS('border-radius', '24px');
-      await expect(page.locator('.overlay')).toHaveCSS('overflow', 'hidden');
-      await page.screenshot({ path: `${output}/${surface}-${theme}-settings.png`, omitBackground: true });
-      if (surface === 'flat') {
-        await page.getByRole('switch', { name: '窗口阴影' }).click(); await closeSettings(page);
-        await page.screenshot({ path: `${output}/${surface}-${theme}-off.png`, omitBackground: true });
-        expect(await shadow(page)).toBe('none');
-        await settings(page); await page.getByRole('switch', { name: '窗口阴影' }).click(); await closeSettings(page);
-      } else {
-        await closeSettings(page);
-      }
-    }
+    const panel = await page.locator('.panel').boundingBox();
+    expect(panel.x).toBe(12); expect(panel.y).toBe(12); expect(panel.width).toBe(316);
+    const metrics = await page.locator('.panel').evaluate(el => ({
+      radius: getComputedStyle(el).borderRadius,
+      clip: getComputedStyle(el, '::before').clipPath,
+      blur: getComputedStyle(el, '::before').backdropFilter,
+      bg: getComputedStyle(el, '::before').backgroundColor,
+    }));
+    expect(metrics.radius).toBe('24px');
+    expect(metrics.clip).toBe('inset(0px round 24px)');
+    expect(metrics.blur).toBe('none');
+    expect(metrics.bg).toContain('0.7');
+
+    // Adjusting opacity slider cleanly modulates card background alpha.
+    await settings(page);
+    await page.locator('#op-range').fill('0.3');
+    await page.locator('#op-range').dispatchEvent('input');
+    await expect(page.locator('[data-opacity-label]')).toHaveText('30%');
+    await closeSettings(page);
+    const lowBg = await page.locator('.panel').evaluate(el => getComputedStyle(el, '::before').backgroundColor);
+    expect(lowBg).toContain('0.3');
+
+    await settings(page);
+    await page.locator('#op-range').fill('0.95');
+    await page.locator('#op-range').dispatchEvent('input');
+    await expect(page.locator('[data-opacity-label]')).toHaveText('95%');
+    await closeSettings(page);
+    const highBg = await page.locator('.panel').evaluate(el => getComputedStyle(el, '::before').backgroundColor);
+    expect(highBg).toContain('0.95');
+
+    // Restore 70% default before screenshots.
+    await settings(page);
+    await page.locator('#op-range').fill('0.7');
+    await page.locator('#op-range').dispatchEvent('input');
+    await closeSettings(page);
+
+    await page.screenshot({ path: `${output}/flat-${theme}-on.png`, omitBackground: true });
+    await settings(page);
+    await expect(page.locator('.overlay')).toHaveCSS('border-radius', '24px');
+    await expect(page.locator('.overlay')).toHaveCSS('overflow', 'hidden');
+    await page.screenshot({ path: `${output}/flat-${theme}-settings.png`, omitBackground: true });
+    await page.getByRole('switch', { name: '窗口阴影' }).click(); await closeSettings(page);
+    await page.screenshot({ path: `${output}/flat-${theme}-off.png`, omitBackground: true });
+    expect(await shadow(page)).toBe('none');
+    await settings(page); await page.getByRole('switch', { name: '窗口阴影' }).click(); await closeSettings(page);
   }
+
   await settings(page); await page.locator('[data-s="categories"]').click();
   await page.setViewportSize({ width: 220, height: 180 });
   const dialog = await page.getByRole('dialog').boundingBox();
@@ -119,9 +153,13 @@ test('rounded surface and overlays fit the transparent gutter in glass/flat ligh
   await page.screenshot({ path: `${output}/compact-manager.png`, omitBackground: true });
 });
 
-test('opacity slider syncs native liquid glass surface and updates backdrop alpha', async ({ page }) => {
-  const rawDoc = JSON.stringify(buildDoc({ surfaceStyle: 'glass', opacity: 0.78 }));
+test('macOS native Liquid Glass activates automatically with 70% default opacity, adjustable slider, and zero surface switcher', async ({ page }) => {
+  const rawDoc = JSON.stringify(buildDoc({}, { injectLegacy: { surfaceStyle: 'flat', vibrancy: true } }));
   await page.addInitScript(({ key, rawDoc }) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+      configurable: true,
+    });
     if (!localStorage.getItem(key)) localStorage.setItem(key, rawDoc);
     window.__surfaceCalls = [];
     window.__TAURI_INTERNALS__ = {};
@@ -130,23 +168,30 @@ test('opacity slider syncs native liquid glass surface and updates backdrop alph
         invoke: async (cmd, args) => {
           if (cmd === 'set_window_surface') {
             window.__surfaceCalls.push(args);
-            return args.vibrancy ? 'liquid' : 'off';
+            return args.liquidGlass ? 'liquid' : 'flat';
           }
           if (cmd === 'storage_load') return localStorage.getItem(key);
-          if (cmd === 'storage_save') { localStorage.setItem(key, args.json); return true; }
+          if (cmd === 'storage_save') { localStorage.setItem(key, args.json); return 1; }
           if (cmd === 'take_pending_deep_links') return [];
         },
       },
     };
   }, { key: CACHE_KEY, rawDoc });
+
   await page.goto('/');
   await expect(page.locator('.row')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'liquid');
   await expect(page.locator('html')).toHaveAttribute('data-native-glass', 'liquid');
 
   const initialBg = await page.locator('.panel').evaluate(el => getComputedStyle(el, '::before').backgroundImage);
   await settings(page);
+  await expect(page.locator('.settings [data-surface]')).toHaveCount(0);
+  await expect(page.locator('[data-shadow-row]')).toBeHidden();
+  await expect(page.locator('[data-opacity-label]')).toHaveText('70%');
+
   await page.locator('#op-range').fill('0.25');
   await page.locator('#op-range').dispatchEvent('input');
+  await expect(page.locator('[data-opacity-label]')).toHaveText('25%');
   await closeSettings(page);
 
   await expect.poll(() => page.evaluate(() => window.__surfaceCalls.at(-1)?.opacity)).toBeCloseTo(0.25, 2);
@@ -154,7 +199,42 @@ test('opacity slider syncs native liquid glass surface and updates backdrop alph
   expect(lowBg).not.toBe(initialBg);
 
   await settings(page);
-  await page.locator('button[data-surface="flat"]').click();
+  await page.locator('#op-range').fill('0.95');
+  await page.locator('#op-range').dispatchEvent('input');
   await closeSettings(page);
+
+  await expect.poll(() => page.evaluate(() => window.__surfaceCalls.at(-1)?.opacity)).toBeCloseTo(0.95, 2);
+  const highBg = await page.locator('.panel').evaluate(el => getComputedStyle(el, '::before').backgroundImage);
+  expect(highBg).not.toBe(lowBg);
+  expect(highBg).not.toBe(initialBg);
+});
+
+test('older macOS without NSGlassEffectView degrades gracefully to flat shadow', async ({ page }) => {
+  const rawDoc = JSON.stringify(buildDoc());
+  await page.addInitScript(({ key, rawDoc }) => {
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+      configurable: true,
+    });
+    if (!localStorage.getItem(key)) localStorage.setItem(key, rawDoc);
+    window.__TAURI_INTERNALS__ = {};
+    window.__TAURI__ = {
+      core: {
+        invoke: async (cmd, args) => {
+          if (cmd === 'set_window_surface') return 'flat';
+          if (cmd === 'storage_load') return localStorage.getItem(key);
+          if (cmd === 'storage_save') { localStorage.setItem(key, args.json); return 1; }
+          if (cmd === 'take_pending_deep_links') return [];
+        },
+      },
+    };
+  }, { key: CACHE_KEY, rawDoc });
+
+  await page.goto('/');
+  await expect(page.locator('.row')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'flat');
   await expect(page.locator('html')).toHaveAttribute('data-native-glass', 'off');
+  await settings(page);
+  await expect(page.locator('.settings [data-surface]')).toHaveCount(0);
+  await expect(page.locator('[data-shadow-row]')).toBeVisible();
 });

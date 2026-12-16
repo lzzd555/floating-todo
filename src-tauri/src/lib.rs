@@ -173,14 +173,14 @@ async fn set_window_screen_position(
 }
 
 /// 跨平台同步原生窗口材质与明暗主题：
-/// - macOS：切换原生液态玻璃（NSGlassEffectView）/ 毛玻璃（NSVisualEffectView）与精准内边距裁剪
-/// - Windows / Linux：同步原生窗口主题（light / dark / system）
+/// - macOS：在 macOS 26/27+ 启用原生液态玻璃（NSGlassEffectView）与精准内边距裁剪；旧版 macOS 自动降级为平面阴影
+/// - Windows / Linux：同步原生窗口主题（light / dark / system）并使用平面阴影（不启用系统毛玻璃）
 /// - iOS / Android：同步原生窗口底色与系统状态栏/导航栏图标明暗
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn set_window_surface(
     window: tauri::WebviewWindow,
-    vibrancy: Option<bool>,
+    liquid_glass: Option<bool>,
     surface: Option<String>,
     theme: String,
     radius: Option<f64>,
@@ -188,39 +188,40 @@ async fn set_window_surface(
     opacity: Option<f64>,
     custom_bg: Option<String>,
 ) -> Result<String, String> {
-    let enable_vibrancy = vibrancy.unwrap_or_else(|| surface.as_deref() == Some("glass"));
+    let enable_liquid_glass =
+        liquid_glass.unwrap_or_else(|| surface.as_deref() == Some("liquid"));
 
     #[cfg(target_os = "macos")]
     {
         let _ = custom_bg;
         macos_surface::apply_surface(
             &window,
-            enable_vibrancy,
+            enable_liquid_glass,
             &theme,
             radius.unwrap_or(24.0),
             inset.unwrap_or(12.0),
-            opacity.unwrap_or(0.78),
+            opacity.unwrap_or(0.70),
         )
         .await
     }
 
     #[cfg(all(desktop, not(target_os = "macos")))]
     {
-        let _ = (enable_vibrancy, radius, inset, opacity, custom_bg);
+        let _ = (enable_liquid_glass, radius, inset, opacity, custom_bg);
         let _ = window.set_theme(desktop::parse_theme(&theme));
         Ok("flat".to_string())
     }
 
     #[cfg(target_os = "ios")]
     {
-        let _ = (window, enable_vibrancy, radius, inset, opacity);
+        let _ = (window, enable_liquid_glass, radius, inset, opacity);
         ios_bridge::set_theme(&theme, custom_bg.as_deref());
         Ok("flat".to_string())
     }
 
     #[cfg(target_os = "android")]
     {
-        let _ = (window, enable_vibrancy, radius, inset, opacity);
+        let _ = (window, enable_liquid_glass, radius, inset, opacity);
         let bg = custom_bg.clone();
         let _ = tokio::task::spawn_blocking(move || {
             android_bridge::apply_theme(&theme, bg.as_deref());

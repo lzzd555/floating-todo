@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, canonical, digest, projectView, commitView, mergeRevisions, conflicts, exportDocument, currentEntities, importRevisionsAsEdits, newDocument } from './sync-model.js';
+import { PROTOCOL_VERSION, LEGACY_SURFACE_SETTING_KEYS, sanitizeLocalSettings, canonical, digest, projectView, commitView, mergeRevisions, conflicts, exportDocument, currentEntities, importRevisionsAsEdits, newDocument } from './sync-model.js';
 
 const CACHE_KEY = 'floating-todo/v3-preview';
 const DEFAULT_FOCUS_SYNC_COOLDOWN_MS = 30000;
@@ -41,10 +41,22 @@ export class SyncStore {
       }
       const check = newDocument();
       mergeRevisions(check, this.doc.revisions);
+      let migratedLegacySettings = false;
+      if (this.doc.local?.settings && typeof this.doc.local.settings === 'object') {
+        for (const key of LEGACY_SURFACE_SETTING_KEYS) {
+          if (key in this.doc.local.settings) {
+            delete this.doc.local.settings[key];
+            migratedLegacySettings = true;
+          }
+        }
+      }
+      if (migratedLegacySettings) {
+        await this.persist().catch(() => {});
+      }
     } else {
       this.doc = newDocument();
       this.doc.local = {
-        settings: structuredClone(defaults.settings),
+        settings: sanitizeLocalSettings(defaults.settings),
         selectedDay: defaults.selectedDay,
         memoExpanded: defaults.memo.expanded,
         colorCounters: structuredClone(defaults.colorCounters),

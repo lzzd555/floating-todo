@@ -486,3 +486,25 @@ test('handleFocus reloads from disk and polls LAN immediately while cooling down
   clearTimeout(store.lanTimer);
   clearTimeout(store.timer);
 });
+
+test('SyncStore.init migrates and cleans legacy persisted frosted-glass/surfaceStyle preferences', async () => {
+  const remote = server();
+  const bridge = remote.bridge();
+  // Seed storage with a legacy v3 document that had surfaceStyle='glass' and vibrancy=true persisted.
+  const first = new SyncStore({ native: true, invoke: bridge });
+  await first.init(snapshot());
+  const legacyDoc = structuredClone(first.doc);
+  legacyDoc.local.settings = { appearance: 'light', opacity: 0.7, surfaceStyle: 'glass', vibrancy: true };
+  await bridge('storage_save', { json: JSON.stringify(legacyDoc) });
+
+  const migrated = new SyncStore({ native: true, invoke: bridge });
+  const loaded = await migrated.init(snapshot());
+  assert.equal('surfaceStyle' in loaded.settings, false);
+  assert.equal('vibrancy' in loaded.settings, false);
+  assert.equal('surfaceStyle' in migrated.doc.local.settings, false);
+  assert.equal('vibrancy' in migrated.doc.local.settings, false);
+
+  const persisted = JSON.parse(await bridge('storage_load'));
+  assert.equal('surfaceStyle' in persisted.local.settings, false);
+  assert.equal('vibrancy' in persisted.local.settings, false);
+});

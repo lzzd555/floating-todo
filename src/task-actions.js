@@ -3,8 +3,9 @@ import { SCHEMA_VERSION } from './classification.js';
 import { DAY_KEYS, DEFAULT_TIME_ZONE, uid } from './shared.js';
 import { dateInZone, shiftDate } from './sync-model.js';
 
+export const DEFAULT_OPACITY = 0.7;
+
 export function createDefaultState({
-  defaultSurface = 'glass',
   today = dateInZone(DEFAULT_TIME_ZONE),
 } = {}) {
   return {
@@ -18,12 +19,11 @@ export function createDefaultState({
     settings: {
       alwaysOnTop: true,
       showOnDesktop: false,
-      opacity: 0.78,
+      opacity: DEFAULT_OPACITY,
       appearance: 'system',
       customBg: null,
       memoEnabled: false,
       clickThrough: false,
-      surfaceStyle: defaultSurface,
       shadowEnabled: true,
       remindersEnabled: true,
     },

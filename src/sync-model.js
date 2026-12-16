@@ -2,8 +2,15 @@
 import { DAY_KEYS, DEFAULT_TIME_ZONE } from './shared.js';
 
 export const PROTOCOL_VERSION = 1;
+export const LEGACY_SURFACE_SETTING_KEYS = ['surfaceStyle', 'vibrancy', 'backdropStyle', 'glassStyle'];
 export { DAY_KEYS };
 const clone = value => structuredClone(value);
+export function sanitizeLocalSettings(settings) {
+  if (!settings || typeof settings !== 'object') return {};
+  const clean = clone(settings);
+  for (const key of LEGACY_SURFACE_SETTING_KEYS) delete clean[key];
+  return clean;
+}
 const compareText = (a, b) => a === b ? 0 : a < b ? -1 : 1;
 export function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -153,7 +160,7 @@ function viewEntities(view) {
   return map;
 }
 function localFromView(view) {
-  return { settings: clone(view.settings), selectedDay: view.selectedDay, memoExpanded: view.memo.expanded, colorCounters: clone(view.colorCounters) };
+  return { settings: sanitizeLocalSettings(view.settings), selectedDay: view.selectedDay, memoExpanded: view.memo.expanded, colorCounters: clone(view.colorCounters) };
 }
 export function commitView(doc, before, after) {
   const previous = viewEntities(before), next = viewEntities(after);
@@ -183,7 +190,8 @@ export function setTaskOrder(doc, ids, movedId) {
 export function projectView(doc, base, today = dateInZone(doc.sync.timeZone)) {
   const view = clone(base), current = currentEntities(doc);
   Object.assign(view, { schemaVersion: 3, itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] }, recurringItems: [], projects: [], tags: [], lastActiveDate: today });
-  if (doc.local.settings) view.settings = { ...view.settings, ...clone(doc.local.settings) };
+  view.settings = sanitizeLocalSettings(view.settings);
+  if (doc.local.settings) view.settings = { ...view.settings, ...sanitizeLocalSettings(doc.local.settings) };
   view.selectedDay = doc.local.selectedDay || view.selectedDay;
   const memoEntity = current.get('memo:main');
   view.memo = { text: memoEntity?.payload.text || '', expanded: !!doc.local.memoExpanded, persisted: !!memoEntity };
@@ -239,6 +247,7 @@ export function resolveConflict(doc, key, revision, payload = revision.payload) 
 }
 export function exportDocument(doc, view) {
   const exported = clone(view);
+  if (exported.settings) exported.settings = sanitizeLocalSettings(exported.settings);
   delete exported.memo?.persisted;
   return { ...exported, schemaVersion: 3, syncData: { protocolVersion: PROTOCOL_VERSION, revisions: clone(doc.revisions), timeZone: doc.sync.timeZone } };
 }

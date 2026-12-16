@@ -40,7 +40,7 @@ keyring = { version = "3", features = ["apple-native"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 tokio = { version = "1", features = ["process"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSColor", "NSResponder", "NSView", "NSVisualEffectView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["NSColor", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSGeometry"] }
 
 [target.'cfg(windows)'.dependencies]

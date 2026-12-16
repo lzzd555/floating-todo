@@ -126,3 +126,27 @@ test('identical concurrent edits do not become a spurious conflict after the nex
   mergeRevisions(doc, peer.revisions); assert.equal(conflicts(doc).length, 0);
   writeRevision(doc, 'task', 'a', payload('a', { completed: true, title: 'next edit' }), { now: 4 }); assert.equal(conflicts(doc).length, 0);
 });
+test('legacy surfaceStyle and vibrancy settings are stripped on projection, commit, and backup export', () => {
+  const doc = newDocument();
+  doc.local = {
+    settings: { appearance: 'dark', opacity: 0.7, surfaceStyle: 'glass', vibrancy: true, backdropStyle: 'hud', glassStyle: 'frosted' },
+    selectedDay: 'today',
+    memoExpanded: false,
+    colorCounters: { projects: 0, tags: 0 },
+  };
+  const projected = projectView(doc, base(), '2026-10-20');
+  assert.equal(projected.settings.appearance, 'dark');
+  assert.equal(projected.settings.opacity, 0.7);
+  assert.equal('surfaceStyle' in projected.settings, false);
+  assert.equal('vibrancy' in projected.settings, false);
+  assert.equal('backdropStyle' in projected.settings, false);
+  assert.equal('glassStyle' in projected.settings, false);
+
+  const dirtyAfter = structuredClone(projected);
+  dirtyAfter.settings.surfaceStyle = 'vibrancy';
+  commitView(doc, projected, dirtyAfter);
+  assert.equal('surfaceStyle' in doc.local.settings, false);
+
+  const backup = exportDocument(doc, dirtyAfter);
+  assert.equal('surfaceStyle' in backup.settings, false);
+});

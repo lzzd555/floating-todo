@@ -10,7 +10,7 @@ const baseView = () => ({
   colorCounters: { projects: 0, tags: 0 },
   itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] },
   recurringItems: [],
-  settings: { appearance: 'light', opacity: 0.78 },
+  settings: { appearance: 'light', opacity: 0.7 },
   memo: { text: '', expanded: false },
   lastActiveDate: dateInZone(),
 });
@@ -66,7 +66,7 @@ async function boot(page, { width = 340, height = 560, scale = 1, selectedDay = 
       dayAfterTomorrow: [],
     },
     recurringItems: [{ id: 'habit', title: '喝水' }],
-    settings: { appearance: 'light', opacity: 0.78 },
+    settings: { appearance: 'light', opacity: 0.7 },
   });
   await page.setViewportSize({ width, height });
   await page.exposeFunction('__setNativeViewport', async (size) => { await page.setViewportSize(size); });

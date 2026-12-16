@@ -46,7 +46,7 @@ export function detectPlatform(env = {}) {
     isMac,
     isDesktop,
     isNative: hasTauriInternals,
-    defaultSurfaceStyle: isWindows || isMobile ? 'flat' : 'glass',
+    defaultSurfaceStyle: isMac ? 'liquid' : 'flat',
     shortcutLabel: isMac ? '⌘⇧Space' : 'Ctrl+Shift+Space',
   };
 }
@@ -135,11 +135,11 @@ export function createPlatformBridge({
     win?.open?.(url, '_blank', 'noopener,noreferrer');
   }
 
-  async function setWindowSurface({ vibrancy, surface, theme, radius, inset, opacity, customBg = null }) {
-    if (!platform.isNative || !invokeFn) return 'off';
+  async function setWindowSurface({ liquidGlass = false, surface, theme, radius, inset, opacity, customBg = null }) {
+    if (!platform.isNative || !invokeFn) return 'flat';
     try {
       const applied = await invokeFn('set_window_surface', {
-        vibrancy,
+        liquidGlass,
         surface,
         theme,
         radius,
@@ -147,8 +147,8 @@ export function createPlatformBridge({
         opacity,
         customBg,
       });
-      if (applied === 'liquid' || applied === 'vibrancy') return applied;
-      return applied === true ? 'vibrancy' : 'off';
+      if (applied === 'liquid' || applied === 'pending' || applied === 'flat') return applied;
+      return 'flat';
     } catch {
       return 'off';
     }
