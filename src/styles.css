@@ -368,8 +368,8 @@ html[data-surface="glass"][data-native-glass="vibrancy"][data-window-mode="panel
 html[data-surface="glass"][data-native-glass="vibrancy"][data-window-mode="mini"] .mini-bar::before {
   background: linear-gradient(
     165deg,
-    rgba(var(--panel-top), calc(var(--opacity) * var(--opacity) * 0.62)),
-    rgba(var(--panel-bottom), calc(var(--opacity) * var(--opacity) * 0.5))
+    rgba(var(--panel-top), calc(var(--opacity) * var(--opacity) * var(--opacity) * 0.65)),
+    rgba(var(--panel-bottom), calc(var(--opacity) * var(--opacity) * var(--opacity) * 0.5))
   );
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

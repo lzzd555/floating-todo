@@ -49,6 +49,9 @@ export function createWindowChromeController({
       .then((applied) => {
         if (lastNativeSurfaceKey === key) {
           root.dataset.nativeGlass = applied;
+          if (vibrancy && applied === 'off') {
+            lastNativeSurfaceKey = null;
+          }
         }
       });
   }

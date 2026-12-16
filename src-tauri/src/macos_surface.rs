@@ -1,12 +1,22 @@
-//! macOS native glass surface management:
-//! - macOS 26+ (Tahoe and newer): native Liquid Glass (`NSGlassEffectView`),
-//!   loaded dynamically via the Objective-C runtime with explicit `respondsToSelector:`
-//!   checks so builds remain compatible with older macOS SDKs and future runtime updates.
-//! - macOS < 26: native frosted glass (`NSVisualEffectView`) fallback.
+//! macOS native behind-window frosted glass (`NSVisualEffectView`) surface management.
+//!
+//! Why `NSVisualEffectView` (at full `alphaValue = 1.0`) is used across all macOS versions,
+//! including macOS 26/27 (Tahoe+):
+//! 1. Setting `alphaValue < 1.0` on a view containing a `CABackdropLayer` (`NSVisualEffectView`
+//!    or `NSGlassEffectView`) triggers Core Animation offscreen group-opacity compositing
+//!    (`allowsGroupOpacity = true`), which isolates the backdrop layer from the WindowServer
+//!    framebuffer and turns translucency into a flat, opaque-looking gray fill.
+//! 2. `NSVisualEffectView` with `BehindWindow` blending registers the WindowServer backdrop
+//!    group (`NSCGSWindowBehindWindowCaptureBackdropGroup`) and supports `NSVisualEffectState::Active`,
+//!    keeping translucency live even when this `Accessory` floating widget is not the key window.
+//!    By contrast, `NSGlassEffectView` uses an `owningContext` backdrop namespace, has no
+//!    always-active state, and dims to a heavier opaque appearance when inactive.
+//! 3. Translucency intensity from the opacity slider is modulated purely in the transparent
+//!    `WKWebView` CSS tint overlay so real behind-window blur stays active across 20%–95%.
 
 use objc2::{
     msg_send,
-    rc::{Allocated, Retained},
+    rc::Retained,
     runtime::{AnyClass, AnyObject},
     sel, ClassType,
 };
@@ -19,8 +29,9 @@ use tauri::WebviewWindow;
 
 use crate::desktop::parse_theme;
 
-const GLASS_STYLE_REGULAR: isize = 0;
-const GLASS_STYLE_CLEAR: isize = 1;
+/// Native backdrop views must stay at full opacity (`1.0`) so Core Animation does not flatten
+/// their `CABackdropLayer` into an offscreen group-opacity pass.
+const BACKDROP_VIEW_ALPHA: f64 = 1.0;
 
 pub async fn apply_surface(
     window: &WebviewWindow,
@@ -30,6 +41,7 @@ pub async fn apply_surface(
     inset: f64,
     opacity: f64,
 ) -> Result<String, String> {
+    let _ = opacity;
     let _ = window.set_theme(parse_theme(theme));
     let _ = window.set_shadow(false);
 
@@ -37,13 +49,31 @@ pub async fn apply_surface(
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
     window
         .run_on_main_thread(move || {
-            let result = unsafe { apply_on_main_thread(&win, vibrancy, radius, inset, opacity) };
+            let result = unsafe { apply_on_main_thread(&win, vibrancy, radius, inset) };
             let _ = tx.send(result);
         })
         .map_err(|error| error.to_string())?;
 
     rx.await
         .map_err(|_| "macos surface update channel closed".to_string())?
+}
+
+/// Computes the inset backdrop frame inside `bounds`, returning `None` for degenerate bounds
+/// that would invert autoresizing margins during early startup.
+fn compute_inset_frame(bounds: NSRect, inset: f64) -> Option<NSRect> {
+    let pad = inset.max(0.0);
+    if !pad.is_finite()
+        || !bounds.size.width.is_finite()
+        || !bounds.size.height.is_finite()
+        || bounds.size.width <= pad * 2.0
+        || bounds.size.height <= pad * 2.0
+    {
+        return None;
+    }
+    Some(NSRect::new(
+        NSPoint::new(bounds.origin.x + pad, bounds.origin.y + pad),
+        NSSize::new(bounds.size.width - pad * 2.0, bounds.size.height - pad * 2.0),
+    ))
 }
 
 unsafe fn glass_effect_class() -> Option<&'static AnyClass> {
@@ -55,7 +85,6 @@ unsafe fn apply_on_main_thread(
     vibrancy: bool,
     radius: f64,
     inset: f64,
-    opacity: f64,
 ) -> Result<String, String> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| "apply_surface must run on macOS main thread".to_string())?;
@@ -79,80 +108,21 @@ unsafe fn apply_on_main_thread(
         return Ok("flat".to_string());
     }
 
-    let bounds = content_view.bounds();
-    let pad = inset.max(0.0);
-    // Guard against degenerate zero-size startup bounds that would invert autoresizing margins.
-    if bounds.size.width <= pad * 2.0 || bounds.size.height <= pad * 2.0 {
+    let Some(frame) = compute_inset_frame(content_view.bounds(), inset) else {
         remove_surface_views(&content_view, glass_cls);
         ns_window.invalidateShadow();
         return Ok("flat".to_string());
-    }
-    let width = bounds.size.width - pad * 2.0;
-    let height = bounds.size.height - pad * 2.0;
-    let frame = NSRect::new(
-        NSPoint::new(bounds.origin.x + pad, bounds.origin.y + pad),
-        NSSize::new(width, height),
-    );
+    };
     let corner = radius.max(0.0);
-    let clamped_opacity = opacity.clamp(0.0, 1.0);
 
-    if let Some(cls) = glass_cls {
-        // Remove any legacy NSVisualEffectView subviews and reuse an existing NSGlassEffectView if present.
-        let existing =
-            find_and_prune_surface_views(&content_view, cls, Some(NSVisualEffectView::class()));
-        let glass_view: Retained<NSView> = match existing {
-            Some(view) => view,
-            None => {
-                let alloc: Allocated<NSView> = msg_send![cls, alloc];
-                let view: Retained<NSView> = msg_send![alloc, initWithFrame: frame];
-                view.setAutoresizingMask(
-                    NSAutoresizingMaskOptions::ViewWidthSizable
-                        | NSAutoresizingMaskOptions::ViewHeightSizable,
-                );
-                content_view.addSubview_positioned_relativeTo(
-                    &view,
-                    NSWindowOrderingMode::Below,
-                    None,
-                );
-                view
-            }
-        };
-
-        glass_view.setFrame(frame);
-        let style = if clamped_opacity < 0.55 {
-            GLASS_STYLE_CLEAR
-        } else {
-            GLASS_STYLE_REGULAR
-        };
-        let responds_corner: bool =
-            msg_send![&*glass_view, respondsToSelector: sel!(setCornerRadius:)];
-        if responds_corner {
-            let () = msg_send![&*glass_view, setCornerRadius: corner];
-        }
-        let responds_style: bool = msg_send![&*glass_view, respondsToSelector: sel!(setStyle:)];
-        if responds_style {
-            let () = msg_send![&*glass_view, setStyle: style];
-        }
-        let responds_tint: bool =
-            msg_send![&*glass_view, respondsToSelector: sel!(setTintColor:)];
-        if responds_tint {
-            let () = msg_send![&*glass_view, setTintColor: std::ptr::null::<NSColor>()];
-        }
-        glass_view.setAlphaValue((clamped_opacity * 1.05).clamp(0.2, 1.0));
-        ns_window.invalidateShadow();
-        return Ok("liquid".to_string());
-    }
-
-    // macOS < 26 fallback: NSVisualEffectView
-    let existing = find_and_prune_surface_views(&content_view, NSVisualEffectView::class(), None);
+    // Reuse an existing NSVisualEffectView in-place and prune any duplicates or legacy NSGlassEffectView.
+    let existing =
+        find_and_prune_surface_views(&content_view, NSVisualEffectView::class(), glass_cls);
     let effect_view: Retained<NSVisualEffectView> = match existing {
         // SAFETY: `find_and_prune_surface_views` verified `isKindOfClass(NSVisualEffectView::class())`.
         Some(view) => Retained::cast_unchecked::<NSVisualEffectView>(view),
         None => {
             let view = NSVisualEffectView::initWithFrame(mtm.alloc(), frame);
-            view.setMaterial(NSVisualEffectMaterial::HUDWindow);
-            view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-            view.setState(NSVisualEffectState::Active);
             view.setAutoresizingMask(
                 NSAutoresizingMaskOptions::ViewWidthSizable
                     | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -167,19 +137,24 @@ unsafe fn apply_on_main_thread(
         }
     };
 
+    effect_view.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    effect_view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    effect_view.setState(NSVisualEffectState::Active);
+    effect_view.setAlphaValue(BACKDROP_VIEW_ALPHA);
     effect_view.setFrame(frame);
+
     let responds_corner: bool =
         msg_send![&*effect_view, respondsToSelector: sel!(setCornerRadius:)];
     if responds_corner {
         let () = msg_send![&*effect_view, setCornerRadius: corner];
-    } else {
-        let layer: *mut AnyObject = msg_send![&*effect_view, layer];
-        if !layer.is_null() {
-            let () = msg_send![layer, setCornerRadius: corner];
-            let () = msg_send![layer, setMasksToBounds: true];
-        }
     }
-    effect_view.setAlphaValue(clamped_opacity.clamp(0.15, 1.0));
+    let layer: *mut AnyObject = msg_send![&*effect_view, layer];
+    if !layer.is_null() {
+        if !responds_corner {
+            let () = msg_send![layer, setCornerRadius: corner];
+        }
+        let () = msg_send![layer, setMasksToBounds: true];
+    }
     ns_window.invalidateShadow();
 
     Ok("vibrancy".to_string())
@@ -219,4 +194,35 @@ unsafe fn find_and_prune_surface_views(
         }
     }
     kept
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backdrop_view_alpha_stays_opaque_for_live_windowserver_blur() {
+        assert!((BACKDROP_VIEW_ALPHA - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn computes_inset_frame_and_rejects_degenerate_bounds() {
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(340.0, 560.0));
+        let frame = compute_inset_frame(bounds, 12.0).expect("valid bounds should produce frame");
+        assert_eq!(frame.origin.x, 12.0);
+        assert_eq!(frame.origin.y, 12.0);
+        assert_eq!(frame.size.width, 316.0);
+        assert_eq!(frame.size.height, 536.0);
+
+        let zero = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
+        assert!(compute_inset_frame(zero, 12.0).is_none());
+
+        let too_small = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(24.0, 24.0));
+        assert!(compute_inset_frame(too_small, 12.0).is_none());
+
+        // Negative inset clamps to zero padding.
+        let unpadded = compute_inset_frame(bounds, -4.0).expect("negative inset clamps to 0");
+        assert_eq!(unpadded.origin.x, 0.0);
+        assert_eq!(unpadded.size.width, 340.0);
+    }
 }
