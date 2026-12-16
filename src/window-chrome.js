@@ -15,8 +15,9 @@ export function createWindowChromeController({
   let pendingWindowMode = null;
   let windowModeTask = Promise.resolve();
   let lastNativeSurfaceKey = null;
-  let nativeSurfaceSeq = 0;
   let nativeSurfaceInFlight = false;
+  let inFlightSurfaceKey = null;
+  let pendingNativeSurface = null;
   let pendingNativeSurfaceRetry = false;
 
   function resolvedSurfaceStyle() {
@@ -31,19 +32,7 @@ export function createWindowChromeController({
     return surface === 'glass' && (mode === 'panel' || mode === 'mini');
   }
 
-  function syncNativeSurface(surface) {
-    const root = doc.documentElement;
-    if (!platform.isNative || !bridge.invoke) {
-      nativeSurfaceSeq += 1;
-      nativeSurfaceInFlight = false;
-      pendingNativeSurfaceRetry = false;
-      lastNativeSurfaceKey = null;
-      root.dataset.nativeGlass = 'off';
-      return;
-    }
-    // Wait for desktop window bounds to settle during mode transitions before sizing native glass.
-    if (!platform.isMobile && windowUI.transitioning) return;
-
+  function buildNativeSurfaceRequest(surface) {
     const settings = getState().settings;
     const mode = platform.isMobile ? 'panel' : windowUI.mode;
     const vibrancy = wantsNativeVibrancy(surface);
@@ -53,18 +42,21 @@ export function createWindowChromeController({
     const opacity = platform.isMobile ? 1 : Number(settings.opacity ?? 0.78);
     const customBg = settings.customBg ? rgbToHex(settings.customBg, null) : null;
     const key = `${vibrancy}|${surface}|${theme}|${mode}|${radius}|${inset}|${opacity.toFixed(2)}|${customBg ?? ''}`;
-    if (lastNativeSurfaceKey === key) return;
-    lastNativeSurfaceKey = key;
-    pendingNativeSurfaceRetry = false;
+    return {
+      key,
+      payload: { vibrancy, surface, theme, radius, inset, opacity, customBg },
+    };
+  }
 
-    const seq = ++nativeSurfaceSeq;
+  function dispatchNativeSurface(req) {
+    const root = doc.documentElement;
     nativeSurfaceInFlight = true;
+    inFlightSurfaceKey = req.key;
+    pendingNativeSurfaceRetry = false;
 
     let surfacePromise;
     try {
-      surfacePromise = Promise.resolve(
-        bridge.setWindowSurface({ vibrancy, surface, theme, radius, inset, opacity, customBg }),
-      );
+      surfacePromise = Promise.resolve(bridge.setWindowSurface(req.payload));
     } catch {
       surfacePromise = Promise.resolve('off');
     }
@@ -72,22 +64,72 @@ export function createWindowChromeController({
     surfacePromise
       .catch(() => 'off')
       .then((applied) => {
-        if (seq !== nativeSurfaceSeq) return;
         nativeSurfaceInFlight = false;
+        inFlightSurfaceKey = null;
+
+        if (pendingNativeSurface) {
+          const next = pendingNativeSurface;
+          pendingNativeSurface = null;
+          if (!platform.isNative || !bridge.invoke) {
+            lastNativeSurfaceKey = null;
+            pendingNativeSurfaceRetry = false;
+            root.dataset.nativeGlass = 'off';
+            return;
+          }
+          if (!platform.isMobile && windowUI.transitioning) {
+            lastNativeSurfaceKey = null;
+            pendingNativeSurfaceRetry = false;
+            return;
+          }
+          dispatchNativeSurface(next);
+          return;
+        }
+
         root.dataset.nativeGlass = applied;
-        if (platform.isMac && vibrancy && applied === 'off') {
+        if (platform.isMac && req.payload.vibrancy && applied === 'off') {
           lastNativeSurfaceKey = null;
           if (pendingNativeSurfaceRetry) {
             pendingNativeSurfaceRetry = false;
-            const currentSurface = resolvedSurfaceStyle();
-            if (wantsNativeVibrancy(currentSurface)) {
-              syncNativeSurface(currentSurface);
+            if (!windowUI.transitioning) {
+              const currentSurface = resolvedSurfaceStyle();
+              if (wantsNativeVibrancy(currentSurface)) {
+                syncNativeSurface(currentSurface);
+              }
             }
           }
         } else {
+          lastNativeSurfaceKey = req.key;
           pendingNativeSurfaceRetry = false;
         }
       });
+  }
+
+  function syncNativeSurface(surface) {
+    const root = doc.documentElement;
+    if (!platform.isNative || !bridge.invoke) {
+      pendingNativeSurface = null;
+      pendingNativeSurfaceRetry = false;
+      lastNativeSurfaceKey = null;
+      root.dataset.nativeGlass = 'off';
+      return;
+    }
+    // Wait for desktop window bounds to settle during mode transitions before sizing native glass.
+    if (!platform.isMobile && windowUI.transitioning) return;
+
+    const req = buildNativeSurfaceRequest(surface);
+    if (nativeSurfaceInFlight) {
+      if (pendingNativeSurface) {
+        if (pendingNativeSurface.key === req.key) return;
+      } else if (inFlightSurfaceKey === req.key) {
+        return;
+      }
+      pendingNativeSurface = req;
+      pendingNativeSurfaceRetry = false;
+      return;
+    }
+
+    if (lastNativeSurfaceKey === req.key) return;
+    dispatchNativeSurface(req);
   }
 
   function retryNativeSurfaceOnResize() {

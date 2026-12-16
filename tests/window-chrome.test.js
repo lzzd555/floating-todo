@@ -27,7 +27,7 @@ function createDeferred() {
   return { promise, resolve, reject };
 }
 
-async function flushMicrotasks(turns = 4) {
+async function flushMicrotasks(turns = 6) {
   for (let i = 0; i < turns; i += 1) {
     await Promise.resolve();
   }
@@ -145,15 +145,19 @@ test('resize overlapping in-flight startup request triggers retry once transient
   const state = createTestState();
   const windowUI = { mode: 'panel', transitioning: false };
   const pending = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
 
   const bridge = {
     invoke: () => {},
     appWindow: null,
     setIgnoreCursorEvents: () => {},
     setWindowSurface(payload) {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
       const deferred = createDeferred();
       pending.push({ payload, deferred });
-      return deferred.promise;
+      return deferred.promise.finally(() => { inFlight -= 1; });
     },
   };
 
@@ -170,28 +174,32 @@ test('resize overlapping in-flight startup request triggers retry once transient
   // Initial startup request is in flight (dataset.nativeGlass is not yet set).
   chrome.applyWindowChrome();
   assert.equal(pending.length, 1);
+  assert.equal(inFlight, 1);
 
-  // Resize fires BEFORE initial request resolves -> must queue a pending retry without issuing a duplicate yet.
+  // Resize fires BEFORE initial request resolves -> queues retry without issuing concurrent IPC.
   chrome.retryNativeSurfaceOnResize();
   assert.equal(pending.length, 1);
+  assert.equal(maxInFlight, 1);
 
-  // Initial request resolves as transient 'off' -> queued resize retry fires immediately.
+  // Initial request resolves as transient 'off' -> queued resize retry fires immediately after settle.
   pending[0].deferred.resolve('off');
   await flushMicrotasks();
   assert.equal(pending.length, 2);
   assert.equal(pending[1].payload.vibrancy, true);
+  assert.equal(maxInFlight, 1);
 
   // Retry succeeds -> vibrancy becomes active and later resizes do not spam IPC.
   pending[1].deferred.resolve('vibrancy');
   await flushMicrotasks();
   assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(inFlight, 0);
 
   chrome.retryNativeSurfaceOnResize();
   await flushMicrotasks();
   assert.equal(pending.length, 2);
 });
 
-test('out-of-order ON -> OFF -> ON resolution ignores stale responses', async () => {
+test('serialized coalescing keeps native backdrop and DOM in sync across rapid ON -> OFF -> ON bursts', async () => {
   const platform = detectPlatform({
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
     platform: 'MacIntel',
@@ -200,7 +208,105 @@ test('out-of-order ON -> OFF -> ON resolution ignores stale responses', async ()
   const doc = createFakeDoc();
   const state = createTestState({ surfaceStyle: 'glass' });
   const windowUI = { mode: 'panel', transitioning: false };
-  const pending = [];
+  const calls = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let nativeBackdrop = 'off';
+
+  const bridge = {
+    invoke: () => {},
+    appWindow: null,
+    setIgnoreCursorEvents: () => {},
+    setWindowSurface(payload) {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const deferred = createDeferred();
+      calls.push({ payload, deferred });
+      return deferred.promise.then((applied) => {
+        // Model native AppKit backdrop mutation occurring when the IPC executes natively.
+        nativeBackdrop = payload.vibrancy ? applied : 'off';
+        return applied;
+      }).finally(() => {
+        inFlight -= 1;
+      });
+    },
+  };
+
+  const chrome = createWindowChromeController({
+    platform,
+    bridge,
+    windowUI,
+    getState: () => state,
+    save: () => {},
+    render: () => {},
+    doc,
+  });
+
+  // Scenario A: Rapid ON -> OFF -> ON while initial ON is still in flight.
+  chrome.applyWindowChrome(); // Dispatches ON #1
+  state.settings.surfaceStyle = 'flat';
+  chrome.applyWindowChrome(); // Coalesced in pending slot (OFF)
+  state.settings.surfaceStyle = 'glass';
+  chrome.applyWindowChrome(); // Overwrites pending slot with final ON
+
+  // Strictly serialized: only ON #1 is in flight; OFF was never sent concurrently.
+  assert.equal(calls.length, 1);
+  assert.equal(maxInFlight, 1);
+
+  // Even if ON #1 resolves as transient 'off', superseded call does not overwrite DOM; pending ON #2 flushes next.
+  calls[0].deferred.resolve('off');
+  await flushMicrotasks();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].payload.vibrancy, true);
+  assert.equal(maxInFlight, 1);
+
+  calls[1].deferred.resolve('vibrancy');
+  await flushMicrotasks();
+  assert.equal(nativeBackdrop, 'vibrancy');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(inFlight, 0);
+
+  // Scenario B: Settled ON -> start OFF (in flight) -> rapidly switch back ON before OFF settles.
+  state.settings.surfaceStyle = 'flat';
+  chrome.applyWindowChrome(); // Dispatches OFF #3
+  state.settings.surfaceStyle = 'glass';
+  chrome.applyWindowChrome(); // Queued in pending slot; CANNOT race ahead of OFF #3!
+
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].payload.vibrancy, false);
+  assert.equal(maxInFlight, 1);
+
+  // OFF #3 executes natively and settles -> does NOT leave DOM stuck at 'off'; immediately flushes ON #4.
+  calls[2].deferred.resolve('off');
+  await flushMicrotasks();
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].payload.vibrancy, true);
+  assert.equal(maxInFlight, 1);
+
+  // ON #4 executes natively AFTER OFF #3 -> both native backdrop and DOM converge to 'vibrancy'.
+  calls[3].deferred.resolve('vibrancy');
+  await flushMicrotasks();
+  assert.equal(nativeBackdrop, 'vibrancy');
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
+  assert.equal(maxInFlight, 1);
+  assert.equal(inFlight, 0);
+
+  // Cache is warm at final ON key; redundant apply does not re-dispatch.
+  chrome.applyWindowChrome();
+  assert.equal(calls.length, 4);
+});
+
+test('bridge rejection or synchronous throw never wedges the serialized native surface queue', async () => {
+  const platform = detectPlatform({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+    hasTauriInternals: true,
+  });
+  const doc = createFakeDoc();
+  const state = createTestState({ surfaceStyle: 'glass', opacity: 0.78 });
+  const windowUI = { mode: 'panel', transitioning: false };
+  const calls = [];
+  let mode = 'reject';
 
   const bridge = {
     invoke: () => {},
@@ -208,7 +314,10 @@ test('out-of-order ON -> OFF -> ON resolution ignores stale responses', async ()
     setIgnoreCursorEvents: () => {},
     setWindowSurface(payload) {
       const deferred = createDeferred();
-      pending.push({ payload, deferred });
+      calls.push({ payload, deferred });
+      if (mode === 'throw') {
+        throw new Error('sync boom');
+      }
       return deferred.promise;
     },
   };
@@ -223,35 +332,34 @@ test('out-of-order ON -> OFF -> ON resolution ignores stale responses', async ()
     doc,
   });
 
-  // 1. Initial ON (req #0, key matches final ON!)
   chrome.applyWindowChrome();
-  // 2. Switch OFF (req #1)
-  state.settings.surfaceStyle = 'flat';
-  chrome.applyWindowChrome();
-  // 3. Switch back ON (req #2, same key as req #0!)
-  state.settings.surfaceStyle = 'glass';
-  chrome.applyWindowChrome();
+  state.settings.opacity = 0.5;
+  chrome.applyWindowChrome(); // Queued behind #0
+  assert.equal(calls.length, 1);
 
-  assert.equal(pending.length, 3);
-  assert.equal(pending[0].payload.vibrancy, true);
-  assert.equal(pending[1].payload.vibrancy, false);
-  assert.equal(pending[2].payload.vibrancy, true);
+  // Reject #0 -> queue must recover and flush #1 cleanly.
+  calls[0].deferred.reject(new Error('ipc failure'));
+  await flushMicrotasks();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].payload.opacity, 0.5);
 
-  // Latest ON (#2) resolves first as 'vibrancy'.
-  pending[2].deferred.resolve('vibrancy');
+  calls[1].deferred.resolve('vibrancy');
   await flushMicrotasks();
   assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
 
-  // Stale OFF (#1) and stale initial ON (#0, same key!) resolve late as 'off'.
-  pending[1].deferred.resolve('off');
-  pending[0].deferred.resolve('off');
-  await flushMicrotasks();
-
-  // Active vibrancy must remain intact, no stale retry fired, and cache remains warm.
-  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
-  assert.equal(pending.length, 3);
+  // Synchronous throw also settles cleanly without wedging future calls.
+  mode = 'throw';
+  state.settings.opacity = 0.4;
   chrome.applyWindowChrome();
-  assert.equal(pending.length, 3);
+  await flushMicrotasks();
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'off');
+
+  mode = 'resolve';
+  chrome.applyWindowChrome();
+  assert.equal(calls.length, 4);
+  calls[3].deferred.resolve('vibrancy');
+  await flushMicrotasks();
+  assert.equal(doc.documentElement.dataset.nativeGlass, 'vibrancy');
 });
 
 test('non-macOS platforms gate resize retry and avoid redundant native surface IPC in glass mode', async () => {
