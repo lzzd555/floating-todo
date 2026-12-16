@@ -675,9 +675,7 @@ function updateCompact(redraw = true) {
   compact = nextCompact;
   document.documentElement.classList.toggle('compact', nextCompact);
   if (changed && redraw) render();
-  else if (redraw && !platform.isMobile && document.documentElement.dataset.nativeGlass === 'off') {
-    chromeUI.applyWindowChrome();
-  }
+  if (redraw) chromeUI.retryNativeSurfaceOnResize();
 }
 window.addEventListener('resize', () => updateCompact());
 

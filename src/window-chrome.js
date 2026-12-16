@@ -15,6 +15,9 @@ export function createWindowChromeController({
   let pendingWindowMode = null;
   let windowModeTask = Promise.resolve();
   let lastNativeSurfaceKey = null;
+  let nativeSurfaceSeq = 0;
+  let nativeSurfaceInFlight = false;
+  let pendingNativeSurfaceRetry = false;
 
   function resolvedSurfaceStyle() {
     if (platform.isMobile) return 'flat';
@@ -22,9 +25,19 @@ export function createWindowChromeController({
     return value === 'flat' || value === 'glass' ? value : platform.defaultSurfaceStyle;
   }
 
+  function wantsNativeVibrancy(surface) {
+    if (platform.isMobile) return false;
+    const mode = windowUI.mode;
+    return surface === 'glass' && (mode === 'panel' || mode === 'mini');
+  }
+
   function syncNativeSurface(surface) {
     const root = doc.documentElement;
     if (!platform.isNative || !bridge.invoke) {
+      nativeSurfaceSeq += 1;
+      nativeSurfaceInFlight = false;
+      pendingNativeSurfaceRetry = false;
+      lastNativeSurfaceKey = null;
       root.dataset.nativeGlass = 'off';
       return;
     }
@@ -33,8 +46,7 @@ export function createWindowChromeController({
 
     const settings = getState().settings;
     const mode = platform.isMobile ? 'panel' : windowUI.mode;
-    const supportsNativeGlass = !platform.isMobile && (mode === 'panel' || mode === 'mini');
-    const vibrancy = surface === 'glass' && supportsNativeGlass;
+    const vibrancy = wantsNativeVibrancy(surface);
     const radius = mode === 'mini' ? 18 : 24;
     const inset = 12;
     const theme = settings.appearance || 'system';
@@ -43,17 +55,55 @@ export function createWindowChromeController({
     const key = `${vibrancy}|${surface}|${theme}|${mode}|${radius}|${inset}|${opacity.toFixed(2)}|${customBg ?? ''}`;
     if (lastNativeSurfaceKey === key) return;
     lastNativeSurfaceKey = key;
+    pendingNativeSurfaceRetry = false;
 
-    bridge
-      .setWindowSurface({ vibrancy, surface, theme, radius, inset, opacity, customBg })
+    const seq = ++nativeSurfaceSeq;
+    nativeSurfaceInFlight = true;
+
+    let surfacePromise;
+    try {
+      surfacePromise = Promise.resolve(
+        bridge.setWindowSurface({ vibrancy, surface, theme, radius, inset, opacity, customBg }),
+      );
+    } catch {
+      surfacePromise = Promise.resolve('off');
+    }
+
+    surfacePromise
+      .catch(() => 'off')
       .then((applied) => {
-        if (lastNativeSurfaceKey === key) {
-          root.dataset.nativeGlass = applied;
-          if (vibrancy && applied === 'off') {
-            lastNativeSurfaceKey = null;
+        if (seq !== nativeSurfaceSeq) return;
+        nativeSurfaceInFlight = false;
+        root.dataset.nativeGlass = applied;
+        if (platform.isMac && vibrancy && applied === 'off') {
+          lastNativeSurfaceKey = null;
+          if (pendingNativeSurfaceRetry) {
+            pendingNativeSurfaceRetry = false;
+            const currentSurface = resolvedSurfaceStyle();
+            if (wantsNativeVibrancy(currentSurface)) {
+              syncNativeSurface(currentSurface);
+            }
           }
+        } else {
+          pendingNativeSurfaceRetry = false;
         }
       });
+  }
+
+  function retryNativeSurfaceOnResize() {
+    if (!platform.isMac || !platform.isNative || !bridge.invoke) return;
+    if (windowUI.transitioning) return;
+    const surface = resolvedSurfaceStyle();
+    if (!wantsNativeVibrancy(surface)) return;
+    if (nativeSurfaceInFlight) {
+      pendingNativeSurfaceRetry = true;
+      return;
+    }
+    const activeGlass = doc.documentElement.dataset.nativeGlass;
+    if (activeGlass !== 'vibrancy' && activeGlass !== 'liquid') {
+      lastNativeSurfaceKey = null;
+      syncNativeSurface(surface);
+    }
   }
 
   function applyWindowMode() {
@@ -121,5 +171,6 @@ export function createWindowChromeController({
   return {
     resolvedSurfaceStyle,
     applyWindowChrome,
+    retryNativeSurfaceOnResize,
   };
 }
