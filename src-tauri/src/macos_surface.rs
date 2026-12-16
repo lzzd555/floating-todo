@@ -21,12 +21,12 @@
 //!   used).
 
 use std::{
-    collections::HashMap,
     ffi::{c_void, CStr},
     sync::{Mutex, OnceLock},
 };
 
 use objc2::{
+    encode::{Encode, Encoding},
     ffi, msg_send,
     rc::{Allocated, Retained},
     runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
@@ -50,20 +50,29 @@ const GLASS_VIEW_ALPHA: f64 = 1.0;
 /// active Liquid Glass appearance while unfocused/inactive.
 static ACTIVE_GLASS_APPEARANCE_KEY: u8 = 0;
 
-/// Maps each patched window subclass pointer to the superclass pointer to forward to when a
-/// window does not have forced active Liquid Glass enabled.
-static PATCHED_WINDOW_CLASSES: OnceLock<Mutex<HashMap<usize, usize>>> = OnceLock::new();
+/// Serializes one-time installation of `_hasActiveAppearance` on window subclasses.
+static OVERRIDE_INSTALL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
-fn patched_window_classes() -> &'static Mutex<HashMap<usize, usize>> {
-    PATCHED_WINDOW_CLASSES.get_or_init(|| Mutex::new(HashMap::new()))
+fn override_install_lock() -> &'static Mutex<()> {
+    OVERRIDE_INSTALL_LOCK.get_or_init(|| Mutex::new(()))
 }
 
 fn active_glass_key() -> *const c_void {
     &raw const ACTIVE_GLASS_APPEARANCE_KEY as *const c_void
 }
 
+/// Returns the Objective-C type-encoding byte for `objc2::runtime::Bool` on the compiled target
+/// (`b'B'` on arm64, `b'c'` on x86_64).
+fn native_bool_encoding_byte() -> u8 {
+    match Bool::ENCODING {
+        Encoding::Bool => b'B',
+        Encoding::Char => b'c',
+        _ => unreachable!("unexpected Objective-C Bool encoding on macOS"),
+    }
+}
+
 /// Validates that an Objective-C method type encoding matches a zero-argument `BOOL` getter
-/// (`B@:` on arm64, `c@:` on x86_64, ignoring frame/register offset digits).
+/// for the compiled macOS architecture (`B@:` on arm64, `c@:` on x86_64, ignoring offset digits).
 fn is_zero_arg_bool_encoding(encoding: &[u8]) -> bool {
     let mut stripped = [0u8; 8];
     let mut len = 0usize;
@@ -77,7 +86,23 @@ fn is_zero_arg_bool_encoding(encoding: &[u8]) -> bool {
         stripped[len] = byte;
         len += 1;
     }
-    matches!(&stripped[..len], b"B@:" | b"c@:")
+    len == 3 && stripped[0] == native_bool_encoding_byte() && &stripped[1..3] == b"@:"
+}
+
+fn is_kvo_notifying_class(cls: &AnyClass) -> bool {
+    cls.name().to_bytes().starts_with(b"NSKVONotifying_")
+}
+
+fn active_appearance_imp() -> Imp {
+    unsafe {
+        std::mem::transmute::<unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool, Imp>(
+            active_appearance_override,
+        )
+    }
+}
+
+fn imp_matches(candidate: Option<Imp>, expected: Imp) -> bool {
+    candidate.is_some_and(|imp| std::ptr::fn_addr_eq(imp, expected))
 }
 
 unsafe fn has_forced_active_appearance(obj: &AnyObject) -> bool {
@@ -91,32 +116,72 @@ unsafe fn set_forced_active_appearance(obj: &AnyObject, enabled: bool) {
     ffi::objc_setAssociatedObject(raw, active_glass_key(), value, ffi::OBJC_ASSOCIATION_ASSIGN);
 }
 
-unsafe fn installed_superclass_for(start_cls: &AnyClass) -> Option<&'static AnyClass> {
-    let map = patched_window_classes().lock().ok()?;
-    let mut cur = Some(start_cls);
+/// Walks upward from `start_cls` past any class whose effective implementation of `sel` is our
+/// own `active_appearance_override` hook, returning the first ancestor class that resolves to
+/// a non-hook implementation (e.g., `NSWindow`). This prevents super-dispatch recursion under
+/// any KVO (`NSKVONotifying_*`) or multi-level subclass chain.
+unsafe fn resolve_non_hook_superclass(
+    start_cls: &AnyClass,
+    sel: Sel,
+    our_imp: Imp,
+) -> Option<&'static AnyClass> {
+    let mut cur = start_cls.superclass();
     while let Some(cls) = cur {
-        let key = cls as *const AnyClass as usize;
-        if let Some(&super_ptr) = map.get(&key) {
-            return Some(&*(super_ptr as *const AnyClass));
+        let method = ffi::class_getInstanceMethod(cls, sel);
+        if method.is_null() {
+            return None;
+        }
+        if !imp_matches(ffi::method_getImplementation(method), our_imp) {
+            return Some(&*(cls as *const AnyClass));
         }
         cur = cls.superclass();
     }
     None
 }
 
-unsafe extern "C-unwind" fn active_appearance_override(this: &AnyObject, _cmd: Sel) -> Bool {
+/// Resolves the stable non-KVO class to patch for `obj` by stepping past any dynamic
+/// `NSKVONotifying_*` subclass. Returns `None` if the resolved class is `base_class` itself
+/// or is not a strict subclass of `base_class`.
+unsafe fn resolve_patch_target_class(
+    obj: &AnyObject,
+    base_class: &AnyClass,
+) -> Option<&'static AnyClass> {
+    let mut cur: Option<&AnyClass> = Some(obj.class());
+    while let Some(cls) = cur {
+        if !is_kvo_notifying_class(cls) {
+            // Confirm `cls` is a strict subclass of `base_class` (never mutate base `NSWindow`).
+            if std::ptr::eq(cls, base_class) {
+                return None;
+            }
+            let mut anc = cls.superclass();
+            while let Some(a) = anc {
+                if std::ptr::eq(a, base_class) {
+                    return Some(&*(cls as *const AnyClass));
+                }
+                anc = a.superclass();
+            }
+            return None;
+        }
+        cur = cls.superclass();
+    }
+    None
+}
+
+unsafe extern "C-unwind" fn active_appearance_override(this: &AnyObject, cmd: Sel) -> Bool {
     if has_forced_active_appearance(this) {
         return Bool::YES;
     }
-    if let Some(super_cls) = installed_superclass_for(this.class()) {
+    if let Some(super_cls) = resolve_non_hook_superclass(this.class(), cmd, active_appearance_imp())
+    {
         return msg_send![super(this, super_cls), _hasActiveAppearance];
     }
     Bool::NO
 }
 
-/// Installs our per-window opt-in `_hasActiveAppearance` override on a subclass of `base_class`
-/// (e.g. `TaoWindow`, never `NSWindow` itself), guarded by `respondsToSelector:` and type-encoding
-/// verification. Returns `true` if the override is active on `cls`.
+/// Installs our per-window opt-in `_hasActiveAppearance` override on a stable subclass of
+/// `base_class` (e.g. `TaoWindow`, never base `NSWindow` and never dynamic `NSKVONotifying_*`),
+/// guarded by `respondsToSelector:` and native-architecture `BOOL` type-encoding verification.
+/// Returns `true` if our hook is active for `obj` (either already inherited or freshly installed).
 unsafe fn ensure_active_appearance_override(obj: &AnyObject, base_class: &AnyClass) -> bool {
     let sel = sel!(_hasActiveAppearance);
     let responds: bool = msg_send![obj, respondsToSelector: sel];
@@ -124,25 +189,42 @@ unsafe fn ensure_active_appearance_override(obj: &AnyObject, base_class: &AnyCla
         return false;
     }
 
-    let cls: &AnyClass = obj.class();
-    if std::ptr::eq(cls, base_class) {
-        // Never mutate the base AppKit class (`NSWindow`).
-        return false;
-    }
+    let our_imp = active_appearance_imp();
 
-    let cls_ptr = cls as *const AnyClass as usize;
-    let Ok(mut map) = patched_window_classes().lock() else {
-        return false;
-    };
-    if map.contains_key(&cls_ptr) {
+    // Fast path: if `obj`'s runtime class already resolves `sel` to our hook (including via an
+    // already-patched ancestor such as `TaoWindow` beneath `NSKVONotifying_TaoWindow`), never
+    // install a second copy on a subclass or KVO class.
+    let runtime_method = ffi::class_getInstanceMethod(obj.class(), sel);
+    if !runtime_method.is_null() && imp_matches(ffi::method_getImplementation(runtime_method), our_imp)
+    {
         return true;
     }
 
-    let Some(super_cls) = cls.superclass() else {
+    let Some(target_cls) = resolve_patch_target_class(obj, base_class) else {
+        return false;
+    };
+
+    let Ok(_guard) = override_install_lock().lock() else {
+        return false;
+    };
+
+    // Re-check under the lock in case another call installed our hook on `target_cls` or an ancestor.
+    let target_method = ffi::class_getInstanceMethod(target_cls, sel);
+    if !target_method.is_null() && imp_matches(ffi::method_getImplementation(target_method), our_imp)
+    {
+        return true;
+    }
+
+    let Some(super_cls) = target_cls.superclass() else {
         return false;
     };
     let super_method = ffi::class_getInstanceMethod(super_cls, sel);
     if super_method.is_null() {
+        return false;
+    }
+    if imp_matches(ffi::method_getImplementation(super_method), our_imp) {
+        // An ancestor already owns our hook; if `target_cls` did not inherit it, `target_cls`
+        // defines its own class-local implementation, which we must preserve.
         return false;
     }
     let encoding_ptr = ffi::method_getTypeEncoding(super_method);
@@ -154,18 +236,17 @@ unsafe fn ensure_active_appearance_override(obj: &AnyObject, base_class: &AnyCla
         return false;
     }
 
-    let imp: Imp = std::mem::transmute::<
-        unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
-        Imp,
-    >(active_appearance_override);
-
-    let added = ffi::class_addMethod(cls as *const AnyClass as *mut AnyClass, sel, imp, encoding_ptr);
-    if added.as_bool() {
-        map.insert(cls_ptr, super_cls as *const AnyClass as usize);
-        return true;
+    let added =
+        ffi::class_addMethod(target_cls as *const AnyClass as *mut AnyClass, sel, our_imp, encoding_ptr);
+    if !added.as_bool() {
+        // `target_cls` already had a class-local implementation; never overwrite it.
+        return false;
     }
 
-    false
+    // Confirm `obj`'s runtime class actually dispatches to our hook (e.g. not shadowed by a
+    // subclass-local override).
+    let final_method = ffi::class_getInstanceMethod(obj.class(), sel);
+    !final_method.is_null() && imp_matches(ffi::method_getImplementation(final_method), our_imp)
 }
 
 unsafe fn notify_glass_key_state(glass_view: &NSView) {
@@ -350,6 +431,7 @@ unsafe fn find_and_prune_glass_views(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use objc2::runtime::{ClassBuilder, NSObject};
 
     #[test]
@@ -359,21 +441,39 @@ mod tests {
     }
 
     #[test]
-    fn validates_zero_arg_bool_method_encodings() {
-        assert!(is_zero_arg_bool_encoding(b"B16@0:8"));
-        assert!(is_zero_arg_bool_encoding(b"c16@0:8"));
-        assert!(is_zero_arg_bool_encoding(b"B@:"));
-        assert!(is_zero_arg_bool_encoding(b"c@:"));
+    fn validates_native_zero_arg_bool_method_encodings() {
+        #[cfg(target_arch = "aarch64")]
+        {
+            assert!(is_zero_arg_bool_encoding(b"B16@0:8"));
+            assert!(is_zero_arg_bool_encoding(b"B@:"));
+            assert!(!is_zero_arg_bool_encoding(b"c16@0:8"));
+            assert!(!is_zero_arg_bool_encoding(b"c@:"));
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            assert!(is_zero_arg_bool_encoding(b"c16@0:8"));
+            assert!(is_zero_arg_bool_encoding(b"c@:"));
+            assert!(!is_zero_arg_bool_encoding(b"B16@0:8"));
+            assert!(!is_zero_arg_bool_encoding(b"B@:"));
+        }
         assert!(!is_zero_arg_bool_encoding(b"B24@0:8Q16"));
+        assert!(!is_zero_arg_bool_encoding(b"c24@0:8Q16"));
         assert!(!is_zero_arg_bool_encoding(b"v16@0:8"));
         assert!(!is_zero_arg_bool_encoding(b"@16@0:8"));
         assert!(!is_zero_arg_bool_encoding(b""));
     }
 
     #[test]
-    fn active_appearance_override_opt_in_and_super_delegation() {
+    fn active_appearance_override_opt_in_super_delegation_and_custom_preservation() {
+        static SUPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+
         unsafe extern "C-unwind" fn base_inactive(_this: *const AnyObject, _cmd: Sel) -> Bool {
+            SUPER_CALLS.fetch_add(1, Ordering::SeqCst);
             Bool::NO
+        }
+
+        unsafe extern "C-unwind" fn custom_override(_this: *const AnyObject, _cmd: Sel) -> Bool {
+            Bool::YES
         }
 
         unsafe {
@@ -391,51 +491,208 @@ mod tests {
                     .expect("register sub test class")
                     .register()
             });
-            let grand_cls = AnyClass::get(c"FTTestGrandActiveWindow").unwrap_or_else(|| {
-                ClassBuilder::new(c"FTTestGrandActiveWindow", sub_cls)
-                    .expect("register grandchild test class")
-                    .register()
+            let custom_cls = AnyClass::get(c"FTTestCustomActiveWindow").unwrap_or_else(|| {
+                let mut decl = ClassBuilder::new(c"FTTestCustomActiveWindow", base_cls)
+                    .expect("register custom test class");
+                decl.add_method(
+                    sel!(_hasActiveAppearance),
+                    custom_override as unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
+                );
+                decl.register()
             });
 
             let base_obj: Retained<AnyObject> = msg_send![base_cls, new];
             let sub_a: Retained<AnyObject> = msg_send![sub_cls, new];
             let sub_b: Retained<AnyObject> = msg_send![sub_cls, new];
-            let grand: Retained<AnyObject> = msg_send![grand_cls, new];
+            let custom_obj: Retained<AnyObject> = msg_send![custom_cls, new];
 
             // Must refuse to mutate the base class directly.
             assert!(!ensure_active_appearance_override(&base_obj, base_cls));
+
+            // Must preserve a pre-existing class-local implementation.
+            assert!(!ensure_active_appearance_override(&custom_obj, base_cls));
+            let custom_val: Bool = msg_send![&*custom_obj, _hasActiveAppearance];
+            assert!(custom_val.as_bool());
 
             // Installs cleanly on the subclass and is idempotent.
             assert!(ensure_active_appearance_override(&sub_a, base_cls));
             assert!(ensure_active_appearance_override(&sub_b, base_cls));
 
-            // Without opt-in, both instances delegate cleanly to super (`NO`).
+            // Without opt-in, both instances delegate cleanly to super in 1 hop.
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
             let a_default: Bool = msg_send![&*sub_a, _hasActiveAppearance];
             let b_default: Bool = msg_send![&*sub_b, _hasActiveAppearance];
-            let g_default: Bool = msg_send![&*grand, _hasActiveAppearance];
             assert!(!a_default.as_bool());
             assert!(!b_default.as_bool());
-            assert!(!g_default.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 2);
 
             // Opt-in affects only `sub_a`, not sibling `sub_b`.
             set_forced_active_appearance(&sub_a, true);
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
             let a_forced: Bool = msg_send![&*sub_a, _hasActiveAppearance];
             let b_still_inactive: Bool = msg_send![&*sub_b, _hasActiveAppearance];
             assert!(a_forced.as_bool());
             assert!(!b_still_inactive.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
 
-            // Grandchild (simulating KVO/dynamic subclassing) works both opted-in and delegated.
-            set_forced_active_appearance(&grand, true);
-            let g_forced: Bool = msg_send![&*grand, _hasActiveAppearance];
-            assert!(g_forced.as_bool());
-            set_forced_active_appearance(&grand, false);
-            let g_restored: Bool = msg_send![&*grand, _hasActiveAppearance];
-            assert!(!g_restored.as_bool());
-
-            // Clearing opt-in on `sub_a` restores super delegation.
+            // Clearing opt-in on `sub_a` restores super delegation in 1 hop.
             set_forced_active_appearance(&sub_a, false);
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
             let a_restored: Bool = msg_send![&*sub_a, _hasActiveAppearance];
             assert!(!a_restored.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
+        }
+    }
+
+    #[test]
+    fn parent_patched_before_kvo_and_grandchild_never_recurses_on_opt_out() {
+        static SUPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        // Return YES from base to verify super delegation returns the real superclass value.
+        unsafe extern "C-unwind" fn base_active(_this: *const AnyObject, _cmd: Sel) -> Bool {
+            SUPER_CALLS.fetch_add(1, Ordering::SeqCst);
+            Bool::YES
+        }
+
+        unsafe {
+            let base_cls = AnyClass::get(c"FTTestOrder1Base").unwrap_or_else(|| {
+                let mut decl = ClassBuilder::new(c"FTTestOrder1Base", NSObject::class())
+                    .expect("register order1 base");
+                decl.add_method(
+                    sel!(_hasActiveAppearance),
+                    base_active as unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
+                );
+                decl.register()
+            });
+            let parent_cls = AnyClass::get(c"FTTestOrder1Parent").unwrap_or_else(|| {
+                ClassBuilder::new(c"FTTestOrder1Parent", base_cls)
+                    .expect("register order1 parent")
+                    .register()
+            });
+            let kvo_cls = AnyClass::get(c"NSKVONotifying_FTTestOrder1Parent").unwrap_or_else(|| {
+                ClassBuilder::new(c"NSKVONotifying_FTTestOrder1Parent", parent_cls)
+                    .expect("register order1 kvo subclass")
+                    .register()
+            });
+            let grand_cls = AnyClass::get(c"FTTestOrder1Grand").unwrap_or_else(|| {
+                ClassBuilder::new(c"FTTestOrder1Grand", parent_cls)
+                    .expect("register order1 grandchild")
+                    .register()
+            });
+
+            // 1. Patch parent first.
+            let win: Retained<AnyObject> = msg_send![parent_cls, new];
+            assert!(ensure_active_appearance_override(&win, base_cls));
+            set_forced_active_appearance(&win, true);
+
+            // 2. Simulate KVO dynamically swizzling `win`'s isa to `NSKVONotifying_*` later.
+            ffi::object_setClass(&*win as *const AnyObject as *mut AnyObject, kvo_cls);
+            assert!(is_kvo_notifying_class(win.class()));
+
+            // 3. Re-invoke installer on the KVO-wrapped window; must NOT re-patch KVO class.
+            assert!(ensure_active_appearance_override(&win, base_cls));
+            let kvo_m = ffi::class_getInstanceMethod(kvo_cls, sel!(_hasActiveAppearance));
+            let parent_m = ffi::class_getInstanceMethod(parent_cls, sel!(_hasActiveAppearance));
+            assert_eq!(kvo_m, parent_m);
+
+            // 4. Opt out and query `_hasActiveAppearance`: must delegate to base in 1 step.
+            set_forced_active_appearance(&win, false);
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
+            let kvo_opt_out: Bool = msg_send![&*win, _hasActiveAppearance];
+            assert!(kvo_opt_out.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
+
+            // 5. Same check on a non-KVO grandchild when installer is called again after parent.
+            let grand: Retained<AnyObject> = msg_send![grand_cls, new];
+            assert!(ensure_active_appearance_override(&grand, base_cls));
+            set_forced_active_appearance(&grand, false);
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
+            let grand_opt_out: Bool = msg_send![&*grand, _hasActiveAppearance];
+            assert!(grand_opt_out.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
+        }
+    }
+
+    #[test]
+    fn kvo_and_grandchild_created_first_opt_out_cleanly_even_if_parent_patched_later() {
+        static SUPER_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "C-unwind" fn base_inactive(_this: *const AnyObject, _cmd: Sel) -> Bool {
+            SUPER_CALLS.fetch_add(1, Ordering::SeqCst);
+            Bool::NO
+        }
+
+        unsafe {
+            let base_cls = AnyClass::get(c"FTTestOrder2Base").unwrap_or_else(|| {
+                let mut decl = ClassBuilder::new(c"FTTestOrder2Base", NSObject::class())
+                    .expect("register order2 base");
+                decl.add_method(
+                    sel!(_hasActiveAppearance),
+                    base_inactive as unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
+                );
+                decl.register()
+            });
+
+            // Case A: KVO-like subclass exists BEFORE first installer call.
+            let kvo_parent_cls = AnyClass::get(c"FTTestOrder2KvoParent").unwrap_or_else(|| {
+                ClassBuilder::new(c"FTTestOrder2KvoParent", base_cls)
+                    .expect("register order2 kvo parent")
+                    .register()
+            });
+            let kvo_cls =
+                AnyClass::get(c"NSKVONotifying_FTTestOrder2KvoParent").unwrap_or_else(|| {
+                    ClassBuilder::new(c"NSKVONotifying_FTTestOrder2KvoParent", kvo_parent_cls)
+                        .expect("register order2 kvo subclass")
+                        .register()
+                });
+            let kvo_obj: Retained<AnyObject> = msg_send![kvo_cls, new];
+            assert!(ensure_active_appearance_override(&kvo_obj, base_cls));
+            // Must have patched the stable parent, leaving the KVO subclass inheriting it.
+            let parent_m = ffi::class_getInstanceMethod(kvo_parent_cls, sel!(_hasActiveAppearance));
+            assert!(
+                !parent_m.is_null()
+                    && imp_matches(ffi::method_getImplementation(parent_m), active_appearance_imp())
+            );
+            set_forced_active_appearance(&kvo_obj, true);
+            let forced: Bool = msg_send![&*kvo_obj, _hasActiveAppearance];
+            assert!(forced.as_bool());
+            set_forced_active_appearance(&kvo_obj, false);
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
+            let opt_out: Bool = msg_send![&*kvo_obj, _hasActiveAppearance];
+            assert!(!opt_out.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
+
+            // Case B: Non-KVO grandchild patched first, then parent patched later; opt-out on
+            // grandchild must still resolve past both hooks to `base_cls` in 1 step.
+            let sub_cls = AnyClass::get(c"FTTestOrder2Sub").unwrap_or_else(|| {
+                ClassBuilder::new(c"FTTestOrder2Sub", base_cls)
+                    .expect("register order2 sub")
+                    .register()
+            });
+            let grand_cls = AnyClass::get(c"FTTestOrder2Grand").unwrap_or_else(|| {
+                ClassBuilder::new(c"FTTestOrder2Grand", sub_cls)
+                    .expect("register order2 grand")
+                    .register()
+            });
+            let grand_obj: Retained<AnyObject> = msg_send![grand_cls, new];
+            let sub_obj: Retained<AnyObject> = msg_send![sub_cls, new];
+
+            assert!(ensure_active_appearance_override(&grand_obj, base_cls));
+            set_forced_active_appearance(&grand_obj, true);
+            let g_on: Bool = msg_send![&*grand_obj, _hasActiveAppearance];
+            assert!(g_on.as_bool());
+            set_forced_active_appearance(&grand_obj, false);
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
+            let g_off1: Bool = msg_send![&*grand_obj, _hasActiveAppearance];
+            assert!(!g_off1.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
+
+            // Now patch parent too, then re-query grandchild opted out: must still not recurse!
+            assert!(ensure_active_appearance_override(&sub_obj, base_cls));
+            let before = SUPER_CALLS.load(Ordering::SeqCst);
+            let g_off2: Bool = msg_send![&*grand_obj, _hasActiveAppearance];
+            assert!(!g_off2.as_bool());
+            assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
         }
     }
 
