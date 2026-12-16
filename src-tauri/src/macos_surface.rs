@@ -116,23 +116,38 @@ unsafe fn set_forced_active_appearance(obj: &AnyObject, enabled: bool) {
     ffi::objc_setAssociatedObject(raw, active_glass_key(), value, ffi::OBJC_ASSOCIATION_ASSIGN);
 }
 
-/// Walks upward from `start_cls` past any class whose effective implementation of `sel` is our
-/// own `active_appearance_override` hook, returning the first ancestor class that resolves to
-/// a non-hook implementation (e.g., `NSWindow`). This prevents super-dispatch recursion under
-/// any KVO (`NSKVONotifying_*`) or multi-level subclass chain.
+/// Walks upward from `start_cls` in two phases:
+/// 1. Locate the hook owner (a class at or above `start_cls` whose effective implementation of
+///    `sel` is `our_imp`), skipping any subclass *below* the hook owner (such as a custom
+///    subclass that overrides `_hasActiveAppearance` and calls `super`, or an `NSKVONotifying_*`
+///    subclass over it).
+/// 2. From that hook owner, step to `superclass()` and continue past any ancestor that also
+///    resolves to `our_imp`, returning the first superclass strictly ABOVE all hook owners
+///    (e.g., `NSWindow`).
 unsafe fn resolve_non_hook_superclass(
     start_cls: &AnyClass,
     sel: Sel,
     our_imp: Imp,
 ) -> Option<&'static AnyClass> {
-    let mut cur = start_cls.superclass();
+    let mut cur: Option<&AnyClass> = Some(start_cls);
     while let Some(cls) = cur {
         let method = ffi::class_getInstanceMethod(cls, sel);
         if method.is_null() {
             return None;
         }
-        if !imp_matches(ffi::method_getImplementation(method), our_imp) {
-            return Some(&*(cls as *const AnyClass));
+        if imp_matches(ffi::method_getImplementation(method), our_imp) {
+            let mut above = cls.superclass();
+            while let Some(sup) = above {
+                let sup_method = ffi::class_getInstanceMethod(sup, sel);
+                if sup_method.is_null() {
+                    return None;
+                }
+                if !imp_matches(ffi::method_getImplementation(sup_method), our_imp) {
+                    return Some(&*(sup as *const AnyClass));
+                }
+                above = sup.superclass();
+            }
+            return None;
         }
         cur = cls.superclass();
     }
@@ -693,6 +708,95 @@ mod tests {
             let g_off2: Bool = msg_send![&*grand_obj, _hasActiveAppearance];
             assert!(!g_off2.as_bool());
             assert_eq!(SUPER_CALLS.load(Ordering::SeqCst) - before, 1);
+        }
+    }
+
+    #[test]
+    fn custom_subclass_calling_super_under_kvo_never_recurses_on_opt_out() {
+        static BASE_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static CUSTOM_CALLS: AtomicUsize = AtomicUsize::new(0);
+        static PARENT_CLS_PTR: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "C-unwind" fn base_active(_this: *const AnyObject, _cmd: Sel) -> Bool {
+            BASE_CALLS.fetch_add(1, Ordering::SeqCst);
+            Bool::YES
+        }
+
+        unsafe extern "C-unwind" fn custom_calling_super(
+            this: *const AnyObject,
+            _cmd: Sel,
+        ) -> Bool {
+            CUSTOM_CALLS.fetch_add(1, Ordering::SeqCst);
+            let parent_cls = &*(PARENT_CLS_PTR.load(Ordering::SeqCst) as *const AnyClass);
+            msg_send![super(&*this, parent_cls), _hasActiveAppearance]
+        }
+
+        unsafe {
+            let base_cls = AnyClass::get(c"FTTestCustomSuperBase").unwrap_or_else(|| {
+                let mut decl = ClassBuilder::new(c"FTTestCustomSuperBase", NSObject::class())
+                    .expect("register custom super base");
+                decl.add_method(
+                    sel!(_hasActiveAppearance),
+                    base_active as unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
+                );
+                decl.register()
+            });
+            let parent_cls = AnyClass::get(c"FTTestCustomSuperParent").unwrap_or_else(|| {
+                ClassBuilder::new(c"FTTestCustomSuperParent", base_cls)
+                    .expect("register custom super parent")
+                    .register()
+            });
+            PARENT_CLS_PTR.store(parent_cls as *const AnyClass as usize, Ordering::SeqCst);
+
+            let custom_sub_cls = AnyClass::get(c"FTTestCustomSuperChild").unwrap_or_else(|| {
+                let mut decl = ClassBuilder::new(c"FTTestCustomSuperChild", parent_cls)
+                    .expect("register custom super child");
+                decl.add_method(
+                    sel!(_hasActiveAppearance),
+                    custom_calling_super
+                        as unsafe extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
+                );
+                decl.register()
+            });
+            let kvo_custom_cls =
+                AnyClass::get(c"NSKVONotifying_FTTestCustomSuperChild").unwrap_or_else(|| {
+                    ClassBuilder::new(c"NSKVONotifying_FTTestCustomSuperChild", custom_sub_cls)
+                        .expect("register kvo over custom super child")
+                        .register()
+                });
+
+            // Patch parent first.
+            let parent_obj: Retained<AnyObject> = msg_send![parent_cls, new];
+            assert!(ensure_active_appearance_override(&parent_obj, base_cls));
+
+            // 1. Direct instance of custom subclass calling super into patched parent.
+            let custom_obj: Retained<AnyObject> = msg_send![custom_sub_cls, new];
+            set_forced_active_appearance(&custom_obj, false);
+            let c0 = CUSTOM_CALLS.load(Ordering::SeqCst);
+            let b0 = BASE_CALLS.load(Ordering::SeqCst);
+            let res_sub: Bool = msg_send![&*custom_obj, _hasActiveAppearance];
+            assert!(res_sub.as_bool());
+            assert_eq!(CUSTOM_CALLS.load(Ordering::SeqCst) - c0, 1);
+            assert_eq!(BASE_CALLS.load(Ordering::SeqCst) - b0, 1);
+
+            // 2. KVO-like grandchild over that custom subclass: opt-in and opt-out both work
+            // without ever looping back down into `custom_sub_cls`.
+            let kvo_custom_obj: Retained<AnyObject> = msg_send![kvo_custom_cls, new];
+            set_forced_active_appearance(&kvo_custom_obj, true);
+            let c1 = CUSTOM_CALLS.load(Ordering::SeqCst);
+            let b1 = BASE_CALLS.load(Ordering::SeqCst);
+            let res_kvo_on: Bool = msg_send![&*kvo_custom_obj, _hasActiveAppearance];
+            assert!(res_kvo_on.as_bool());
+            assert_eq!(CUSTOM_CALLS.load(Ordering::SeqCst) - c1, 1);
+            assert_eq!(BASE_CALLS.load(Ordering::SeqCst) - b1, 0);
+
+            set_forced_active_appearance(&kvo_custom_obj, false);
+            let c2 = CUSTOM_CALLS.load(Ordering::SeqCst);
+            let b2 = BASE_CALLS.load(Ordering::SeqCst);
+            let res_kvo_off: Bool = msg_send![&*kvo_custom_obj, _hasActiveAppearance];
+            assert!(res_kvo_off.as_bool());
+            assert_eq!(CUSTOM_CALLS.load(Ordering::SeqCst) - c2, 1);
+            assert_eq!(BASE_CALLS.load(Ordering::SeqCst) - b2, 1);
         }
     }
 
