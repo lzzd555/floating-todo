@@ -23,13 +23,26 @@ test('quoted category names roundtrip through editing, including spaces, quotes 
   assert.equal(parsed.title, t.title); assert.deepEqual(resolveClassification(s, parsed.tokens), { projectId: p.id, tagIds: t.tagIds });
 });
 
-test('URLs, paths, C#, arithmetic and incomplete tokens remain title text', () => {
-  for (const text of ['查看 https://example.com/a#b + https://a.com', 'C# C++ a+b /tmp/a C:\\work\\a', '计算 1 +2 + 3', '待办 # +', '待办 +"尚未完成']) {
+test('URLs, paths, C#, arithmetic, pure-digit #issue refs, and incomplete tokens remain title text', () => {
+  for (const text of [
+    '查看 https://example.com/a#b + https://a.com',
+    'C# C++ a+b /tmp/a C:\\work\\a',
+    '计算 1 +2 + 3',
+    '待办 # +',
+    '待办 +"尚未完成',
+    '修复 #1 问题 #42 规划 #2026',
+  ]) {
     assert.equal(parseClassification(text).title, text);
+    assert.deepEqual(parseClassification(text).tokens, []);
   }
   assert.equal(parseClassification('任务 #重要 +项目').tokens.length, 2);
-  assert.equal(parseClassification('任务 #123').tokens[0].name, '123');
-  assert.equal(activeToken('任务 #123', 7).query, '123');
+  assert.equal(parseClassification('任务 #v2 #2026年').tokens.length, 2);
+  assert.equal(parseClassification('任务 #123').tokens.length, 0);
+  assert.equal(parseClassification('任务 #123').title, '任务 #123');
+  assert.equal(activeToken('任务 #123', 7), null);
+  assert.equal(activeToken('修复 #42', 6), null);
+  // Explicitly quoted numeric tag name still parses and roundtrips cleanly.
+  assert.equal(parseClassification('任务 #"123"').tokens[0].name, '123');
 });
 
 test('autocomplete tracks cursor and quoted names, never changes persisted state', () => {

@@ -159,7 +159,7 @@ function viewEntities(view) {
   if (view.memo.text || view.memo.persisted) put('memo', 'main', { text: view.memo.text });
   return map;
 }
-function localFromView(view) {
+export function localFromView(view) {
   return { settings: sanitizeLocalSettings(view.settings), selectedDay: view.selectedDay, memoExpanded: view.memo.expanded, colorCounters: clone(view.colorCounters) };
 }
 export function commitView(doc, before, after) {

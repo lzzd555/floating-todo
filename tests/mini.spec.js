@@ -57,9 +57,10 @@ function buildV3Doc(seed) {
   return doc;
 }
 
-async function boot(page, { width = 340, height = 560, scale = 1, selectedDay = 'today', taskCount = 2 } = {}) {
+async function boot(page, { width = 340, height = 560, scale = 1, selectedDay = 'today', taskCount = 2, projects = [] } = {}) {
   const doc = buildV3Doc({
     selectedDay,
+    projects,
     itemsByDay: {
       today: Array.from({ length: taskCount }, (_, i) => ({ id: `task-${i}`, title: `待办 ${i + 1}` })),
       tomorrow: [{ id: 'c', title: '准备评审' }],
@@ -221,7 +222,7 @@ test('native bar dimensions, right anchor and full geometry round-trip retain da
 });
 
 test('expansion restores long-list scroll and the active project filter', async ({ page }) => {
-  await boot(page, { taskCount: 30 });
+  await boot(page, { taskCount: 30, projects: [{ id: 'p-work', name: '工作', color: '#397fe5' }] });
   await page.locator('[data-class-ui="filter-projects"]').click();
   await page.locator('[data-filter-project="none"]').click();
   await page.locator('.list').evaluate(el => { el.scrollTop = 600; });

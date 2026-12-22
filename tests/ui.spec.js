@@ -95,7 +95,7 @@ test('autocomplete keyboard, cursor replacement, no confirmation, IME and empty 
   await input.press('Tab'); await expect(input).toHaveValue('新任务 #重要 ');
   await input.press('End'); await input.pressSequentially('+网站');
   await expect(page.getByRole('option')).toContainText('新建');
-  await input.press('Enter'); expect((await read(page)).projects).toHaveLength(1);
+  // P1-1: Single Enter submits immediately when only a create-new candidate matches verbatim
   await input.press('Enter'); expect((await read(page)).projects).toHaveLength(2);
   await expect(page.locator('.row')).toHaveCount(2);
   await input.fill('输入法 #标签');

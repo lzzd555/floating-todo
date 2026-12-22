@@ -11,9 +11,11 @@ test('mobile mode locks fullscreen panel, hides desktop controls, and handles de
 
   // Mobile class & fullscreen panel without desktop inset/border-radius
   await expect(page.locator('html')).toHaveClass(/platform-mobile/);
+  await expect(page.locator('html')).toHaveAttribute('data-platform-style', 'ios-hig');
   const viewportMeta = await page.locator('meta[name="viewport"]').getAttribute('content');
-  expect(viewportMeta).toContain('user-scalable=no');
-  expect(viewportMeta).toContain('maximum-scale=1.0');
+  expect(viewportMeta).toContain('viewport-fit=cover');
+  expect(viewportMeta).not.toContain('user-scalable=no');
+  expect(viewportMeta).not.toContain('maximum-scale=1.0');
   const panelBox = await page.locator('#panel').boundingBox();
   expect(Math.round(panelBox.width)).toBe(390);
   expect(Math.round(panelBox.height)).toBe(844);
@@ -54,12 +56,15 @@ test('mobile mode locks fullscreen panel, hides desktop controls, and handles de
   });
   await expect(page.locator('#main-input')).toBeFocused();
 
-  // Add a task and toggle completion
+  // Add a task and toggle completion; verify exposed delete icon is hidden on mobile (menu-only)
   await page.locator('#main-input').fill('移动端验收任务 15:30');
   await page.locator('#main-input').press('Enter');
-  await expect(page.locator('.row', { hasText: '移动端验收任务' })).toBeVisible();
-  await page.locator('.row', { hasText: '移动端验收任务' }).locator('.check').click();
-  await expect(page.locator('.row', { hasText: '移动端验收任务' })).toHaveClass(/done/);
+  const row = page.locator('.row', { hasText: '移动端验收任务' });
+  await expect(row).toBeVisible();
+  await expect(row.locator('[data-act="del"]')).toHaveCount(0);
+  await expect(row.locator('[data-act="menu"]')).toBeVisible();
+  await row.locator('.check').click();
+  await expect(row).toHaveClass(/done/);
 });
 
 test('iOS keyboard lifts only the main composer without pushing up the rest of the UI', async ({ page }) => {

@@ -686,3 +686,42 @@ test('SyncStore.init legacy migration handles concurrent revision conflict witho
   assert.ok(persisted.revisions.some((r) => r.revisionId === 'widget-migration-rev'));
   assert.ok(persisted.outbox.includes('widget-migration-rev'));
 });
+
+test('commitLocal persists doc.local preferences without running Revision DAG diff or triggering WebDAV schedule', async () => {
+  const remote = server();
+  const store = new SyncStore({ native: true, invoke: remote.bridge() });
+  const view = await store.init(snapshot());
+  store.doc.sync.enabled = true;
+  const initialRevisions = store.doc.revisions.length;
+  const initialOutbox = store.doc.outbox.length;
+
+  let scheduled = false;
+  const origSchedule = store.schedule.bind(store);
+  store.schedule = () => { scheduled = true; origSchedule(); };
+
+  view.settings.opacity = 0.42;
+  view.settings.appearance = 'dark';
+  view.settings.customBg = '20, 30, 40';
+  view.selectedDay = 'tomorrow';
+  view.memo.expanded = true;
+
+  store.commitLocal(view);
+  await store.queue;
+
+  assert.equal(scheduled, false);
+  assert.equal(store.doc.revisions.length, initialRevisions);
+  assert.equal(store.doc.outbox.length, initialOutbox);
+  assert.equal(store.doc.local.settings.opacity, 0.42);
+  assert.equal(store.doc.local.settings.appearance, 'dark');
+  assert.equal(store.doc.local.settings.customBg, '20, 30, 40');
+  assert.equal(store.doc.local.selectedDay, 'tomorrow');
+  assert.equal(store.doc.local.memoExpanded, true);
+
+  // Verify persisted on disk and survives fresh reload
+  const reloaded = new SyncStore({ native: true, invoke: store.invoke });
+  const loadedView = await reloaded.init(snapshot());
+  assert.equal(loadedView.settings.opacity, 0.42);
+  assert.equal(loadedView.settings.appearance, 'dark');
+  assert.equal(loadedView.selectedDay, 'tomorrow');
+  assert.equal(loadedView.memo.expanded, true);
+});

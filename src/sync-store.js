@@ -1,4 +1,4 @@
-import { PROTOCOL_VERSION, LEGACY_SURFACE_SETTING_KEYS, sanitizeLocalSettings, canonical, digest, projectView, commitView, mergeRevisions, conflicts, exportDocument, currentEntities, importRevisionsAsEdits, newDocument } from './sync-model.js';
+import { PROTOCOL_VERSION, LEGACY_SURFACE_SETTING_KEYS, sanitizeLocalSettings, localFromView, canonical, digest, projectView, commitView, mergeRevisions, conflicts, exportDocument, currentEntities, importRevisionsAsEdits, newDocument } from './sync-model.js';
 
 const CACHE_KEY = 'floating-todo/v3-preview';
 const DEFAULT_FOCUS_SYNC_COOLDOWN_MS = 30000;
@@ -195,6 +195,17 @@ export class SyncStore {
     this.view = structuredClone(view);
     this.persist();
     this.schedule();
+  }
+
+  commitLocal(view) {
+    this.doc.local = localFromView(view);
+    if (this.view) {
+      this.view.settings = sanitizeLocalSettings(view.settings);
+      this.view.selectedDay = view.selectedDay;
+      if (this.view.memo && view.memo) this.view.memo.expanded = !!view.memo.expanded;
+      if (view.colorCounters) this.view.colorCounters = structuredClone(view.colorCounters);
+    }
+    this.persist();
   }
 
   refresh(notify = true) {

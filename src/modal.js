@@ -77,11 +77,13 @@ export function openModal({
   const backButton = back
     ? `<button type="button" class="${closeBtnClass}" ${backAttr} aria-label="${esc(backLabel)}">‹</button>`
     : '';
-  const bodyContent = bodyWrapperAttr ? `<div ${bodyWrapperAttr}>${bodyHtml}</div>` : bodyHtml;
+  const bodyAttr = bodyWrapperAttr ? ` ${bodyWrapperAttr}` : '';
+  const bodyContent = `<div class="modal-body"${bodyAttr}>${bodyHtml}</div>`;
+  const footerContent = footerHtml ? `<div class="modal-footer">${footerHtml}</div>` : '';
   overlay.innerHTML = `<section class="${panelClass}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-    <div class="${headerClass}">${backButton}<h2>${esc(title)}</h2><button type="button" class="${closeBtnClass}" ${closeAttr} aria-label="关闭">×</button></div>
+    <div class="${headerClass} modal-header">${backButton}<h2>${esc(title)}</h2><button type="button" class="${closeBtnClass}" ${closeAttr} aria-label="关闭">×</button></div>
     ${bodyContent}
-    ${footerHtml}
+    ${footerContent}
   </section>`;
 
   let closed = false;

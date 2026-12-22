@@ -1,7 +1,7 @@
 {
   "name": "floating-todo",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.5.0-alpha.1",
   "type": "module",
   "scripts": {
     "tauri": "tauri",

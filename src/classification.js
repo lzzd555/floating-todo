@@ -75,7 +75,7 @@ export function scanTokens(text) {
       if (!closed || (end < text.length && !/\s/.test(text[end]))) continue;
     } else {
       while (end < text.length && !/\s/.test(text[end])) name += text[end++];
-      if (!name || /[#+/\\:"<>]/.test(name) || (kind === 'projects' && /^\d+(?:\.\d+)?$/.test(name))) continue;
+      if (!name || /[#+/\\:"<>]/.test(name) || /^\d+(?:\.\d+)?$/.test(name)) continue;
     }
     name = cleanName(name);
     if (name) tokens.push({ start, end, kind, name });
@@ -125,7 +125,7 @@ export function activeToken(text, caret) {
   if (start < 0) return null;
   let query = text.slice(start + 1, caret);
   if (query.startsWith('"')) query = query.slice(1).replace(/"$/, "").replace(/\\(["\\])/g, "$1");
-  else if (/[#+/\\:"<>]/.test(query) || (text[start] === '+' && /^\d+(?:\.\d+)?$/.test(query))) return null;
+  else if (/[#+/\\:"<>]/.test(query) || /^\d+(?:\.\d+)?$/.test(query)) return null;
   let end = caret;
   while (end < text.length && (quoted || !/\s/.test(text[end]))) {
     if (text[end] === '"') quoted = false;

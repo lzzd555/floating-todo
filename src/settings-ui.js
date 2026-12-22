@@ -2,8 +2,10 @@
 import { DAY_KEYS, DAY_TITLE, ICONS, esc, hexToRgb, rgbToHex } from './shared.js';
 import { openModal } from './modal.js';
 import { normalizeOpacity } from './task-actions.js';
+import { createPlatformProfile } from './platform-profile.js';
 
 let activeMenuCleanup = null;
+let activeMenuRestoreEl = null;
 let openSettingsModal = null;
 
 function switchHtml({ key, label, on, id = '' }) {
@@ -23,7 +25,9 @@ export function hasOpenMenu() {
   return Boolean(document.querySelector('.menu'));
 }
 
-export function closeMenu() {
+export function closeMenu({ restoreFocus = false } = {}) {
+  const restoreEl = restoreFocus ? activeMenuRestoreEl : null;
+  activeMenuRestoreEl = null;
   if (activeMenuCleanup) {
     const fn = activeMenuCleanup;
     activeMenuCleanup = null;
@@ -31,30 +35,24 @@ export function closeMenu() {
   }
   document.querySelector('.menu')?.remove();
   document.querySelector('.menu-mask')?.remove();
+  if (restoreEl?.isConnected && typeof restoreEl.focus === 'function') {
+    restoreEl.focus({ preventScroll: true });
+  }
 }
 
-export function openRowMenu({ id, day, anchorEl, task, onAction }) {
+function mountAnchoredMenu({ anchorEl, itemsHtml, onAction }) {
   closeMenu();
-  if (!task) return;
-  const others = DAY_KEYS.filter((d) => d !== day);
+  activeMenuRestoreEl = anchorEl || document.activeElement;
 
   const mask = document.createElement('div');
   mask.className = 'menu-mask';
-  mask.addEventListener('click', closeMenu);
+  mask.addEventListener('click', () => closeMenu({ restoreFocus: true }));
   document.body.appendChild(mask);
 
   const menu = document.createElement('div');
   menu.className = 'menu';
   menu.setAttribute('role', 'menu');
-  menu.innerHTML =
-    `<button type="button" role="menuitem" data-m="edit">${ICONS.pencil}<span>编辑</span></button>` +
-    `<button type="button" role="menuitem" data-m="detail">${ICONS.note}<span>${task.detail ? '编辑描述' : '添加描述'}</span></button>` +
-    `<button type="button" role="menuitem" data-m="categories">#<span>项目与标签</span></button>` +
-    `<button type="button" role="menuitem" data-m="pin">${ICONS.repeat}<span>设为每天</span></button>` +
-    `<div class="sep"></div>` +
-    others.map((d) => `<button type="button" role="menuitem" data-m="move:${d}">${ICONS.arrowRight}<span>移到${DAY_TITLE[d]}</span></button>`).join('') +
-    `<div class="sep"></div>` +
-    `<button type="button" role="menuitem" class="danger" data-m="del">${ICONS.trash}<span>删除</span></button>`;
+  menu.innerHTML = itemsHtml;
   document.body.appendChild(menu);
 
   const r = anchorEl.getBoundingClientRect();
@@ -67,11 +65,39 @@ export function openRowMenu({ id, day, anchorEl, task, onAction }) {
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
 
+  const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((el) => !el.disabled);
+  menuItems()[0]?.focus({ preventScroll: true });
+
   const onKeydown = (e) => {
-    if (e.key === 'Escape' && !e.isComposing) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
-      closeMenu();
+      closeMenu({ restoreFocus: true });
+      return;
+    }
+    const items = menuItems();
+    if (!items.length) return;
+    const current = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      items[(current + 1 + items.length) % items.length]?.focus({ preventScroll: true });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      items[(current - 1 + items.length) % items.length]?.focus({ preventScroll: true });
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      items[0]?.focus({ preventScroll: true });
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      items.at(-1)?.focus({ preventScroll: true });
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      closeMenu({ restoreFocus: true });
     }
   };
   document.addEventListener('keydown', onKeydown, true);
@@ -81,20 +107,52 @@ export function openRowMenu({ id, day, anchorEl, task, onAction }) {
     const b = e.target.closest('[data-m]');
     if (!b) return;
     const action = b.dataset.m;
-    closeMenu();
+    closeMenu({ restoreFocus: false });
     onAction(action);
   });
+}
+
+export function openRowMenu({ id, day, anchorEl, task, onAction }) {
+  if (!task) return;
+  const others = DAY_KEYS.filter((d) => d !== day);
+  const itemsHtml =
+    `<button type="button" role="menuitem" data-m="edit">${ICONS.pencil}<span>编辑</span></button>` +
+    `<button type="button" role="menuitem" data-m="detail">${ICONS.note}<span>${task.detail || task.time ? '编辑详情与提醒' : '添加描述与提醒'}</span></button>` +
+    `<button type="button" role="menuitem" data-m="categories">#<span>项目与标签</span></button>` +
+    `<button type="button" role="menuitem" data-m="pin">${ICONS.repeat}<span>设为每天</span></button>` +
+    `<div class="sep"></div>` +
+    others.map((d) => `<button type="button" role="menuitem" data-m="move:${d}">${ICONS.arrowRight}<span>移到${DAY_TITLE[d]}</span></button>`).join('') +
+    `<div class="sep"></div>` +
+    `<button type="button" role="menuitem" class="danger" data-m="del">${ICONS.trash}<span>删除</span></button>`;
+  mountAnchoredMenu({ anchorEl, itemsHtml, onAction });
+}
+
+export function openRecurringRowMenu({ anchorEl, task, onAction }) {
+  if (!task) return;
+  const itemsHtml =
+    `<button type="button" role="menuitem" data-m="redit">${ICONS.pencil}<span>编辑</span></button>` +
+    `<button type="button" role="menuitem" data-m="categories">#<span>项目与标签</span></button>` +
+    `<button type="button" role="menuitem" data-m="unpin">${ICONS.pinOff}<span>取消每天</span></button>` +
+    `<div class="sep"></div>` +
+    `<button type="button" role="menuitem" class="danger" data-m="rdel">${ICONS.trash}<span>删除</span></button>`;
+  mountAnchoredMenu({ anchorEl, itemsHtml, onAction });
 }
 
 /* ---------------- 描述编辑弹窗 ---------------- */
 
 export function openDetailEditor({ day, task, classificationUI, onSave }) {
   if (!task) return;
+  const hasTime = Boolean(task.time);
   const bodyHtml = `
     <div><div class="settings-field-label">标题</div>
-    <div class="composer sm"><input id="de-title" value="${esc(task.title)}"/></div></div>
+    <div class="composer sm"><input id="de-title" aria-label="任务标题" value="${esc(task.title)}"/></div></div>
+    <div><div class="settings-field-label">提醒时间</div>
+    <div class="detail-time-row">
+      <input type="time" id="de-time" aria-label="提醒时间" value="${esc(task.time || '')}"/>
+      <button type="button" class="link-btn ${hasTime ? '' : 'muted'}" data-de="clear-time" ${hasTime ? '' : 'disabled'}>清除</button>
+    </div></div>
     <div><div class="settings-field-label">描述</div>
-    <div class="memo"><textarea id="de-detail" class="detail-textarea">${esc(task.detail)}</textarea></div></div>
+    <div class="memo"><textarea id="de-detail" aria-label="任务描述" class="detail-textarea">${esc(task.detail)}</textarea></div></div>
     ${classificationUI.metadataFields(task)}
     <div class="category-error" data-de-error role="alert"></div>
     <div class="set-row">
@@ -109,7 +167,24 @@ export function openDetailEditor({ day, task, classificationUI, onSave }) {
     autoFocus: false,
   });
 
+  const timeInput = overlay.querySelector('#de-time');
+  const clearTimeBtn = overlay.querySelector('[data-de="clear-time"]');
+  const syncClearTimeBtn = () => {
+    const empty = !timeInput?.value;
+    if (clearTimeBtn) {
+      clearTimeBtn.disabled = empty;
+      clearTimeBtn.classList.toggle('muted', empty);
+    }
+  };
+  timeInput?.addEventListener('input', syncClearTimeBtn);
+  timeInput?.addEventListener('change', syncClearTimeBtn);
+
   overlay.addEventListener('click', (e) => {
+    if (e.target.closest('[data-de="clear-time"]')) {
+      if (timeInput) timeInput.value = '';
+      syncClearTimeBtn();
+      return;
+    }
     const b = e.target.closest('[data-de="save"]');
     if (!b) return;
     const title = overlay.querySelector('#de-title').value;
@@ -119,9 +194,10 @@ export function openDetailEditor({ day, task, classificationUI, onSave }) {
       return;
     }
     const detail = overlay.querySelector('#de-detail').value;
+    const time = timeInput?.value?.trim() || null;
     const metadata = classificationUI.readMetadata(overlay);
     close();
-    onSave({ title, detail, metadata });
+    onSave({ title, detail, time, metadata });
   });
   overlay.querySelector('#de-title')?.focus();
 }
@@ -158,6 +234,7 @@ export function syncOpenSettingsSurface(showShadowToggle) {
 export function openSettings({
   getState,
   platform,
+  platformProfile = platform?.profile || createPlatformProfile(platform),
   bridge,
   syncStore,
   classificationUI,
@@ -165,6 +242,7 @@ export function openSettings({
   resolvedSurfaceStyle,
   shouldShowShadowToggle,
   save,
+  saveLocal = save,
   applyWindowChrome,
   render,
   openLanSettings,
@@ -173,27 +251,41 @@ export function openSettings({
   onImportComplete,
 }) {
   const reopen = () => openSettings({
-    getState, platform, bridge, syncStore, classificationUI, updateChecker,
-    resolvedSurfaceStyle, shouldShowShadowToggle, save, applyWindowChrome, render,
+    getState, platform, platformProfile, bridge, syncStore, classificationUI, updateChecker,
+    resolvedSurfaceStyle, shouldShowShadowToggle, save, saveLocal, applyWindowChrome, render,
     openLanSettings, openSyncSettings, confirmImport, onImportComplete,
   });
 
+  const caps = platformProfile.capabilities;
+  const interaction = platformProfile.interaction;
   const s = getState().settings;
   const showShadowToggle = typeof shouldShowShadowToggle === 'function'
     ? shouldShowShadowToggle()
-    : resolvedSurfaceStyle() === 'flat';
+    : (caps.windowControls && resolvedSurfaceStyle() === 'flat');
   const opacity = normalizeOpacity(s.opacity);
   const bgHex = s.customBg ? rgbToHex(s.customBg) : '#dceaff';
   const shadowOn = s.shadowEnabled !== false;
   const remindersOn = s.remindersEnabled !== false;
+  const showSyncGroup = caps.lanSync || caps.webdavSync || caps.backupNative;
+  const showDesktopAlwaysOnTop = caps.windowControls && caps.clickThrough;
+
+  const tipsLines = [];
+  if (caps.desktopShortcuts && interaction.quickCaptureShortcut) {
+    tipsLines.push(`💡 全局快捷键 <b>${esc(interaction.quickCaptureShortcut)}</b> 可在任意应用中唤起并聚焦输入框，快速记一笔。`);
+  }
+  tipsLines.push('⏰ 输入「明天 15:00 开会」会自动识别日期与提醒时间。');
+  tipsLines.push('输入 <b>#标签</b> 或 <b>+项目</b> 可分类，方向键选择、Tab / Enter 补全。');
+  if (caps.clickThrough && interaction.trayLabel) {
+    tipsLines.push(`🖱️ 开启鼠标穿透后浮窗不再挡点击，可从<b>${esc(interaction.trayLabel)}「切换鼠标穿透」</b>关回来。`);
+  }
 
   const bodyHtml = `
     <section class="settings-group" aria-labelledby="settings-window-title">
-      <h3 id="settings-window-title">窗口与行为</h3>
-      ${platform.isMobile ? '' : `<div class="set-row"><span>始终置顶</span>${switchHtml({ key: 'alwaysOnTop', label: '始终置顶', on: s.alwaysOnTop })}</div>`}
-      ${platform.isWindows && !platform.isMobile ? `<div class="set-row"><span>固定在桌面（Win+D 后仍显示）</span>${switchHtml({ key: 'showOnDesktop', label: '固定在桌面', on: s.showOnDesktop })}</div>` : ''}
-      ${platform.isMobile ? '' : `<div class="set-row"><span>鼠标穿透（点击落到下层）</span>${switchHtml({ key: 'clickThrough', label: '鼠标穿透', on: s.clickThrough })}</div>`}
-      ${platform.isMobile ? '' : `<div class="set-row"><span>开机自启动</span>${switchHtml({ key: 'autostart', label: '开机自启动', on: false, id: 'autostart-sw' })}</div>`}
+      <h3 id="settings-window-title">${caps.windowControls ? '窗口与行为' : '通用'}</h3>
+      ${showDesktopAlwaysOnTop ? `<div class="set-row"><span>始终置顶</span>${switchHtml({ key: 'alwaysOnTop', label: '始终置顶', on: s.alwaysOnTop })}</div>` : ''}
+      ${caps.desktopPin ? `<div class="set-row"><span>固定在桌面（Win+D 后仍显示）</span>${switchHtml({ key: 'showOnDesktop', label: '固定在桌面', on: s.showOnDesktop })}</div>` : ''}
+      ${caps.clickThrough ? `<div class="set-row"><span>鼠标穿透（点击落到下层）</span>${switchHtml({ key: 'clickThrough', label: '鼠标穿透', on: s.clickThrough })}</div>` : ''}
+      ${caps.autostart ? `<div class="set-row"><span>开机自启动</span>${switchHtml({ key: 'autostart', label: '开机自启动', on: false, id: 'autostart-sw' })}</div>` : ''}
       <div class="set-row"><span>开启备忘录</span>${switchHtml({ key: 'memoEnabled', label: '开启备忘录', on: s.memoEnabled })}</div>
     </section>
     <section class="settings-group" aria-labelledby="settings-appearance-title">
@@ -208,46 +300,57 @@ export function openSettings({
       </div>
       <div class="set-row"><span>背景色</span>
         <div class="set-row-actions">
-          <input type="color" id="bg-color" value="${bgHex}"/>
+          <input type="color" id="bg-color" aria-label="自定义背景色" value="${bgHex}"/>
           <button type="button" class="link-btn ${s.customBg ? '' : 'muted'}" data-s="resetBg">恢复默认</button>
         </div>
       </div>
-      ${platform.isMobile ? '' : `<div>
+      ${caps.windowControls ? `<div>
         <div class="set-row"><span>透明度</span><span class="set-muted" data-opacity-label>${Math.round(opacity * 100)}%</span></div>
-        <input type="range" id="op-range" min="0.2" max="0.95" step="0.01" value="${opacity}"/>
+        <input type="range" id="op-range" aria-label="透明度" min="0.2" max="0.95" step="0.01" value="${opacity}"/>
       </div>
-      <div class="set-row" data-shadow-row ${showShadowToggle ? '' : 'hidden'}><span>窗口阴影</span>${switchHtml({ key: 'shadowEnabled', label: '窗口阴影', on: shadowOn })}</div>`}
+      <div class="set-row" data-shadow-row ${showShadowToggle ? '' : 'hidden'}><span>窗口阴影</span>${switchHtml({ key: 'shadowEnabled', label: '窗口阴影', on: shadowOn })}</div>` : ''}
     </section>
     <section class="settings-group" aria-labelledby="settings-categories-title">
       <h3 id="settings-categories-title">分类</h3>
       <button type="button" class="data-btn" data-s="categories"><span>项目与标签</span><span aria-hidden="true">›</span></button>
     </section>
-    <section class="settings-group" aria-labelledby="settings-sync-title">
+    ${showSyncGroup ? `<section class="settings-group" aria-labelledby="settings-sync-title">
       <h3 id="settings-sync-title">同步与备份</h3>
-      <button type="button" class="data-btn" data-s="lan"><span>局域网与跨网同步</span><span aria-hidden="true">›</span></button>
-      <button type="button" class="data-btn" data-s="sync"><span>WebDAV 同步与冲突</span><span aria-hidden="true">›</span></button>
-      <div class="set-row">
+      ${caps.lanSync ? '<button type="button" class="data-btn" data-s="lan"><span>局域网与跨网同步</span><span aria-hidden="true">›</span></button>' : ''}
+      ${caps.webdavSync ? '<button type="button" class="data-btn" data-s="sync"><span>WebDAV 同步与冲突</span><span aria-hidden="true">›</span></button>' : ''}
+      ${caps.backupNative ? `<div class="set-row">
         <button type="button" class="data-btn" data-s="export">${ICONS.download}<span>导出备份</span></button>
         <button type="button" class="data-btn" data-s="import">${ICONS.upload}<span>导入备份</span></button>
-      </div>
-    </section>
-    ${platform.isMobile ? '' : '<section class="settings-group" data-update-panel></section>'}
+      </div>` : ''}
+    </section>` : ''}
+    ${caps.nativeUpdates ? '<section class="settings-group" data-update-panel></section>' : ''}
     <section class="settings-group" aria-labelledby="settings-notifications-title">
       <h3 id="settings-notifications-title">通知</h3>
       <div class="set-row"><span>本机到点提醒</span>${switchHtml({ key: 'remindersEnabled', label: '本机到点提醒', on: remindersOn })}</div>
     </section>
-    <div class="settings-tips">
-      ${platform.isMobile ? '' : `💡 全局快捷键 <b>${platform.shortcutLabel}</b> 可在任意应用中唤起并聚焦输入框，快速记一笔。<br>`}
-      ⏰ 输入「明天 15:00 开会」会自动识别日期与提醒时间。<br>
-      输入 <b>#标签</b> 或 <b>+项目</b> 可分类，方向键选择、Tab / Enter 补全。
-      ${platform.isMobile ? '' : '<br>🖱️ 开启鼠标穿透后浮窗不再挡点击，可从<b>托盘菜单「切换鼠标穿透」</b>关回来。'}
-    </div>`;
+    <div class="settings-tips">${tipsLines.join('<br>')}</div>`;
+
+  let localSaveTimer = null;
+  let localSaveDirty = false;
+  function flushLocalSave() {
+    clearTimeout(localSaveTimer);
+    localSaveTimer = null;
+    if (!localSaveDirty) return;
+    localSaveDirty = false;
+    saveLocal();
+  }
+  function scheduleLocalSave() {
+    localSaveDirty = true;
+    clearTimeout(localSaveTimer);
+    localSaveTimer = setTimeout(flushLocalSave, 200);
+  }
 
   const modalHandle = openModal({
     title: '小组件设置',
     bodyHtml,
     closeAttr: 'data-s="close"',
     onClose: () => {
+      flushLocalSave();
       if (openSettingsModal === modalHandle) openSettingsModal = null;
     },
   });
@@ -315,13 +418,16 @@ export function openSettings({
         const colorInput = overlay.querySelector('#bg-color');
         if (colorInput) colorInput.value = '#dceaff';
         sw.classList.add('muted');
-        save();
+        clearTimeout(localSaveTimer);
+        localSaveTimer = null;
+        localSaveDirty = false;
+        saveLocal();
         applyWindowChrome();
         return;
       } else if (key === 'clickThrough') {
         state.settings.clickThrough = !state.settings.clickThrough;
         setSwitchState(sw, state.settings.clickThrough);
-        save();
+        saveLocal();
         if (state.settings.clickThrough) close({ restoreFocus: false });
         applyWindowChrome();
         return;
@@ -352,7 +458,7 @@ export function openSettings({
         handleImport();
         return;
       }
-      save();
+      saveLocal();
       applyWindowChrome();
       render();
       return;
@@ -363,34 +469,38 @@ export function openSettings({
       const state = getState();
       state.settings.appearance = ap.dataset.ap;
       overlay.querySelectorAll('button[data-ap]').forEach((b) => b.classList.toggle('on', b === ap));
-      save();
+      saveLocal();
       applyWindowChrome();
     }
   });
 
-  overlay.querySelector('#op-range')?.addEventListener('input', (e) => {
+  const opRange = overlay.querySelector('#op-range');
+  opRange?.addEventListener('input', (e) => {
     const state = getState();
     state.settings.opacity = normalizeOpacity(e.target.value);
     const labelEl = overlay.querySelector('[data-opacity-label]');
     if (labelEl) labelEl.textContent = `${Math.round(state.settings.opacity * 100)}%`;
     applyWindowChrome();
-    save();
+    scheduleLocalSave();
   });
+  opRange?.addEventListener('change', flushLocalSave);
 
-  overlay.querySelector('#bg-color')?.addEventListener('input', (e) => {
+  const bgColor = overlay.querySelector('#bg-color');
+  bgColor?.addEventListener('input', (e) => {
     const state = getState();
     const rgb = hexToRgb(e.target.value);
     if (!rgb) return;
     state.settings.customBg = rgb;
     overlay.querySelector('[data-s="resetBg"]')?.classList.remove('muted');
     applyWindowChrome();
-    save();
+    scheduleLocalSave();
   });
+  bgColor?.addEventListener('change', flushLocalSave);
 
   const updatePanel = overlay.querySelector('[data-update-panel]');
   if (updatePanel) updateChecker.mount(updatePanel);
 
-  if (!platform.isMobile) {
+  if (caps.autostart) {
     bridge.isAutostartEnabled().then((enabled) => {
       if (overlay.isConnected) setSwitchState(overlay.querySelector('#autostart-sw'), enabled);
     });

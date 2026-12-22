@@ -1,6 +1,9 @@
 /* Unified platform detection and native Tauri bridge adapter.
  * Strictly gates desktop-only window capabilities off mobile platforms while
  * allowing cross-platform commands (surface/theme sync, storage, deep links, backup). */
+import { createPlatformProfile } from './platform-profile.js';
+
+export { createPlatformProfile };
 
 export function detectPlatform(env = {}) {
   const nav = typeof navigator !== 'undefined' ? navigator : {};
@@ -10,6 +13,9 @@ export function detectPlatform(env = {}) {
   const maxTouchPoints = Number(env.maxTouchPoints ?? nav.maxTouchPoints ?? 0);
   const hasTauriInternals = Boolean(
     'hasTauriInternals' in env ? env.hasTauriInternals : win.__TAURI_INTERNALS__,
+  );
+  const hasTauri = Boolean(
+    'hasTauri' in env ? env.hasTauri : (hasTauriInternals || win.__TAURI__),
   );
 
   let os = 'web';
@@ -37,7 +43,7 @@ export function detectPlatform(env = {}) {
   const isMac = os === 'macos';
   const isDesktop = !isMobile;
 
-  return {
+  const base = {
     os,
     isAndroid,
     isIOS,
@@ -46,15 +52,22 @@ export function detectPlatform(env = {}) {
     isMac,
     isDesktop,
     isNative: hasTauriInternals,
+    hasTauri,
     defaultSurfaceStyle: isMac ? 'liquid' : 'flat',
     shortcutLabel: isMac ? '⌘⇧Space' : 'Ctrl+Shift+Space',
   };
+  base.profile = createPlatformProfile(base);
+  return base;
 }
 
 export function applyPlatformClasses(platform, root = document.documentElement) {
   if (!root?.classList) return;
   if (platform.isMobile) root.classList.add('platform-mobile');
   if (platform.os !== 'web') root.classList.add(`platform-${platform.os}`);
+  if (root.dataset) {
+    const profile = platform.profile || createPlatformProfile(platform);
+    root.dataset.platformStyle = profile.visualStyle;
+  }
 }
 
 export function createPlatformBridge({

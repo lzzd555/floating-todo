@@ -5,7 +5,7 @@ import { reorderVisibleItems } from './todo-order.js';
 import { createWindowController } from './window-controller.js';
 import { isCompact } from './window-layout.js';
 import { SyncStore } from './sync-store.js';
-import { dateInZone, shiftDate, setTaskOrder } from './sync-model.js';
+import { dateInZone, shiftDate, setTaskOrder, currentEntities, writeRevision } from './sync-model.js';
 import { openSyncSettings, confirmImport } from './sync-ui.js';
 import { openLanSettings } from './lan-ui.js';
 import { createUpdateChecker } from './update-ui.js';
@@ -27,6 +27,10 @@ import {
   updateRecurringTaskTitle,
   pinTaskAsRecurring,
   unpinRecurringTask,
+  captureTaskDeleteSnapshot,
+  captureRecurringDeleteSnapshot,
+  captureClearCompletedSnapshot,
+  restoreDeleteSnapshot,
 } from './task-actions.js';
 import { closeTopModal, closeAllModals } from './modal.js';
 import { createDragSortController } from './drag-sort.js';
@@ -35,6 +39,7 @@ import { createWindowChromeController } from './window-chrome.js';
 import { buildFloatingHtml, buildPanelHtml, celebrate } from './app-view.js';
 import {
   openRowMenu,
+  openRecurringRowMenu,
   closeMenu,
   hasOpenMenu,
   openDetailEditor,
@@ -44,6 +49,7 @@ import {
 } from './settings-ui.js';
 
 const platform = detectPlatform();
+const platformProfile = platform.profile;
 applyPlatformClasses(platform);
 const bridge = createPlatformBridge({ platform });
 
@@ -81,6 +87,10 @@ function save() {
   syncStore.commit(state);
 }
 
+function saveLocal() {
+  syncStore.commitLocal(state);
+}
+
 /* 跨天只更新展示，历史完成状态和删除记录留在数据库中。 */
 function rollOverIfNeeded() {
   if (state.lastActiveDate !== todayStr()) {
@@ -113,10 +123,11 @@ const windowUI = createWindowController({
 
 const chromeUI = createWindowChromeController({
   platform,
+  platformProfile,
   bridge,
   windowUI,
   getState: () => state,
-  save,
+  save: saveLocal,
   render,
   onSurfaceChange: () => syncOpenSettingsSurface(chromeUI.shouldShowShadowToggle()),
 });
@@ -139,6 +150,7 @@ let composerEditId = null;
 let composerEditDay = null;
 let recurDraft = '';
 let recurringComposerOpen = false;
+let recurringCollapsed = false;
 let recurEditId = null;
 let focusMain = false;
 let focusRecur = false;
@@ -240,11 +252,13 @@ function render() {
     today: todayStr(),
     compact,
     isMobile: platform.isMobile,
+    platformProfile,
     classificationUI,
     draft,
     composerEditId,
     recurDraft,
     recurringComposerOpen,
+    recurringCollapsed,
   });
   const renderedList = app.querySelector('.list');
   if (renderedList) renderedList.scrollTop = listScrollTop;
@@ -264,12 +278,12 @@ function onDragStart(e) {
 }
 
 async function collapseWindow() {
-  if (platform.isMobile) return;
+  if (!platformProfile.capabilities.miniBar) return;
   const listEl = app.querySelector('.list');
   if (listEl) listScrollTop = listEl.scrollTop;
   closeMenu();
   classificationUI.closeAutocomplete();
-  document.querySelector('.classification-notice')?.remove();
+  classificationUI.clearNotice();
   if (await windowUI.setMode('mini')) app.querySelector('.mini-count')?.focus({ preventScroll: true });
 }
 
@@ -323,8 +337,14 @@ function commitMain() {
     if (!parsed.title) { classificationUI.showNotice('请填写任务标题'); return; }
     const existing = state.itemsByDay[composerEditDay]?.find((it) => it.id === composerEditId);
     if (!existing) { cancelEdit(); return; }
+    const parsedTime = parseTime(parsed.title);
+    const nextTitle = parsedTime
+      ? parsed.title.replace(parsedTime.match, ' ').replace(/\s+/g, ' ').trim()
+      : parsed.title;
+    if (!nextTitle) { classificationUI.showNotice('请填写任务标题'); return; }
     savedTask = updateTask(state, composerEditId, composerEditDay, {
-      title: parsed.title,
+      title: nextTitle,
+      ...(parsedTime ? { time: parsedTime.time } : {}),
       classification: resolveClassification(state, parsed.tokens),
     });
     composerEditId = null;
@@ -374,7 +394,18 @@ function commitRecur() {
   if (recurEditId) {
     const existing = state.recurringItems.find((it) => it.id === recurEditId);
     if (existing) {
-      savedTask = updateRecurringTaskTitle(state, recurEditId, classified.title, resolveClassification(state, classified.tokens));
+      const parsedTime = parseTime(classified.title);
+      const nextTitle = parsedTime
+        ? classified.title.replace(parsedTime.match, ' ').replace(/\s+/g, ' ').trim()
+        : classified.title;
+      if (!nextTitle) { classificationUI.showNotice('请填写任务标题'); return; }
+      savedTask = updateRecurringTaskTitle(
+        state,
+        recurEditId,
+        nextTitle,
+        resolveClassification(state, classified.tokens),
+        parsedTime ? parsedTime.time : undefined,
+      );
       if (savedTask) save();
     }
     recurEditId = null;
@@ -397,6 +428,7 @@ function commitRecur() {
 function startRecurEdit(id) {
   const it = state.recurringItems.find((i) => i.id === id);
   if (!it) return;
+  recurringCollapsed = false;
   recurringComposerOpen = true;
   recurEditId = id;
   recurDraft = editText(state, it);
@@ -408,6 +440,7 @@ function openSettings() {
   openSettingsDialog({
     getState: () => state,
     platform,
+    platformProfile,
     bridge,
     syncStore,
     classificationUI,
@@ -415,6 +448,7 @@ function openSettings() {
     resolvedSurfaceStyle: chromeUI.resolvedSurfaceStyle,
     shouldShowShadowToggle: chromeUI.shouldShowShadowToggle,
     save,
+    saveLocal,
     applyWindowChrome: chromeUI.applyWindowChrome,
     render,
     openLanSettings,
@@ -485,6 +519,100 @@ function mutateAndRender(fn) {
   return result;
 }
 
+function captureOrderPositions(snapshot) {
+  if (!snapshot?.entries?.length) return new Map();
+  const entities = currentEntities(syncStore.doc);
+  const positions = new Map();
+  for (const { item } of snapshot.entries) {
+    const orderRev = entities.get(`order:${item.id}`);
+    if (orderRev && !orderRev.deleted && Number.isFinite(orderRev.payload?.position)) {
+      positions.set(item.id, orderRev.payload.position);
+    }
+  }
+  return positions;
+}
+
+function showUndoDeleteToast(message, snapshot, savedPositions) {
+  if (!snapshot?.entries?.length) return;
+  classificationUI.showNotice(message, {
+    actionLabel: '撤销',
+    duration: 5000,
+    variant: 'undo',
+    onAction: () => {
+      rollOverIfNeeded();
+      const restored = restoreDeleteSnapshot(state, snapshot);
+      if (!restored.length) return;
+      save();
+      let restoredOrder = false;
+      for (const item of restored) {
+        if (savedPositions.has(item.id)) {
+          writeRevision(syncStore.doc, 'order', item.id, { position: savedPositions.get(item.id) });
+          restoredOrder = true;
+        }
+      }
+      if (restoredOrder) {
+        syncStore.persist();
+        syncStore.schedule();
+      }
+      state = syncStore.refresh(false);
+      render();
+    },
+  });
+}
+
+function deleteTaskWithUndo(id, day) {
+  rollOverIfNeeded();
+  const snapshot = captureTaskDeleteSnapshot(state, id, day);
+  const savedPositions = captureOrderPositions(snapshot);
+  const ok = deleteTask(state, id, day);
+  if (ok) {
+    clearEditIfMatches(id);
+    save();
+  }
+  render();
+  if (ok && snapshot) {
+    const title = snapshot.entries[0]?.item?.title || '待办';
+    showUndoDeleteToast(`已删除「${title}」`, snapshot, savedPositions);
+  }
+  return ok;
+}
+
+function deleteRecurringWithUndo(id) {
+  rollOverIfNeeded();
+  const snapshot = captureRecurringDeleteSnapshot(state, id);
+  const savedPositions = captureOrderPositions(snapshot);
+  const ok = deleteRecurringTask(state, id);
+  if (ok) {
+    clearEditIfMatches(id);
+    save();
+  }
+  render();
+  if (ok && snapshot) {
+    const title = snapshot.entries[0]?.item?.title || '每天待办';
+    showUndoDeleteToast(`已删除每天任务「${title}」`, snapshot, savedPositions);
+  }
+  return ok;
+}
+
+function clearCompletedWithUndo(day) {
+  rollOverIfNeeded();
+  const predicate = (item) => classificationUI.filtered(item);
+  const snapshot = captureClearCompletedSnapshot(state, day, predicate);
+  const savedPositions = captureOrderPositions(snapshot);
+  const removed = clearCompletedTasks(state, day, predicate);
+  if (removed) {
+    if (composerEditId && composerEditDay === day && !state.itemsByDay[day].some((t) => t.id === composerEditId)) {
+      clearEditIfMatches(composerEditId);
+    }
+    save();
+  }
+  render();
+  if (removed && snapshot) {
+    showUndoDeleteToast(`已清除 ${removed} 项已完成任务`, snapshot, savedPositions);
+  }
+  return removed;
+}
+
 app.addEventListener('click', (e) => {
   if (e.target.closest('[data-class-ui]')) return;
   const link = e.target.closest('a[data-link]');
@@ -499,7 +627,7 @@ app.addEventListener('click', (e) => {
       state.selectedDay = day;
       listScrollTop = 0;
       app.querySelector('.list')?.scrollTo(0, 0);
-      save();
+      saveLocal();
       render();
       break;
     case 'toggle': {
@@ -513,10 +641,10 @@ app.addEventListener('click', (e) => {
       break;
     }
     case 'del':
-      mutateAndRender(() => { const ok = deleteTask(state, id, day); if (ok) clearEditIfMatches(id); return ok; });
+      deleteTaskWithUndo(id, day);
       break;
     case 'rdel':
-      mutateAndRender(() => { const ok = deleteRecurringTask(state, id); if (ok) clearEditIfMatches(id); return ok; });
+      deleteRecurringWithUndo(id);
       break;
     case 'unpin':
       mutateAndRender(() => {
@@ -528,19 +656,23 @@ app.addEventListener('click', (e) => {
       });
       break;
     case 'clear':
-      mutateAndRender(() => {
-        const removed = clearCompletedTasks(state, day, (item) => classificationUI.filtered(item));
-        if (removed && composerEditId && composerEditDay === day && !state.itemsByDay[day].some((t) => t.id === composerEditId)) {
-          clearEditIfMatches(composerEditId);
-        }
-        return removed;
-      });
+      clearCompletedWithUndo(day);
       break;
     case 'edit': startEdit(id, day); break;
     case 'redit': startRecurEdit(id); break;
     case 'submit': commitMain(); break;
     case 'canceledit': cancelEdit(); break;
-    case 'raddtoggle': recurringComposerOpen = !recurringComposerOpen; focusRecur = recurringComposerOpen; render(); break;
+    case 'rcollapse':
+      recurringCollapsed = !recurringCollapsed;
+      if (recurringCollapsed) recurringComposerOpen = false;
+      render();
+      break;
+    case 'raddtoggle':
+      recurringCollapsed = false;
+      recurringComposerOpen = !recurringComposerOpen;
+      focusRecur = recurringComposerOpen;
+      render();
+      break;
     case 'raddsubmit': commitRecur(); break;
     case 'expand': expandWindow(); break;
     case 'peek': toggleRecentTasks(); break;
@@ -556,7 +688,30 @@ app.addEventListener('click', (e) => {
     case 'quick-close': closeQuickCapture(); break;
     case 'quick-submit': commitQuick(); break;
     case 'settings': openSettings(); break;
-    case 'memotoggle': state.memo.expanded = !state.memo.expanded; save(); render(); break;
+    case 'memotoggle': state.memo.expanded = !state.memo.expanded; saveLocal(); render(); break;
+    case 'rmenu': {
+      const task = state.recurringItems.find((i) => i.id === id);
+      openRecurringRowMenu({
+        anchorEl: el,
+        task,
+        onAction: (m) => {
+          if (m === 'redit') startRecurEdit(id);
+          else if (m === 'categories') classificationUI.openTaskCategories(task);
+          else if (m === 'unpin') {
+            mutateAndRender(() => {
+              const item = unpinRecurringTask(state, id, todayStr());
+              if (!item) return null;
+              clearEditIfMatches(id);
+              setTaskOrder(syncStore.doc, state.itemsByDay.today.map((t) => t.id), item.id);
+              return item;
+            });
+          } else if (m === 'rdel') {
+            deleteRecurringWithUndo(id);
+          }
+        },
+      });
+      break;
+    }
     case 'menu': {
       const task = state.itemsByDay[day]?.find((i) => i.id === id);
       openRowMenu({
@@ -571,7 +726,8 @@ app.addEventListener('click', (e) => {
               day,
               task,
               classificationUI,
-              onSave: ({ title, detail, metadata }) => mutateAndRender(() => updateTask(state, id, day, { title, detail, classification: metadata })),
+              onSave: ({ title, detail, time, metadata }) =>
+                mutateAndRender(() => updateTask(state, id, day, { title, detail, time, classification: metadata })),
             });
           } else if (m === 'categories') classificationUI.openTaskCategories(task);
           else if (m === 'pin') {
@@ -583,7 +739,7 @@ app.addEventListener('click', (e) => {
               return item;
             });
           } else if (m === 'del') {
-            mutateAndRender(() => { const ok = deleteTask(state, id, day); if (ok) clearEditIfMatches(id); return ok; });
+            deleteTaskWithUndo(id, day);
           } else if (m.startsWith('move:')) {
             const dest = m.slice(5);
             mutateAndRender(() => {
@@ -628,13 +784,33 @@ app.addEventListener('scroll', (e) => {
 app.addEventListener('keydown', (e) => {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === 'Enter' && !e.shiftKey) {
-    if (e.target.id === 'quick-input') { e.preventDefault(); commitQuick(); }
-    else if (e.target.id === 'main-input') { e.preventDefault(); commitMain(); }
-    else if (e.target.id === 'recur-input') { e.preventDefault(); commitRecur(); }
+    if (e.target.id === 'quick-input') { e.preventDefault(); commitQuick(); return; }
+    if (e.target.id === 'main-input') { e.preventDefault(); commitMain(); return; }
+    if (e.target.id === 'recur-input') { e.preventDefault(); commitRecur(); return; }
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.row .body')) {
+    e.preventDefault();
+    const { act, id, day } = e.target.dataset;
+    if (act === 'edit') startEdit(id, day);
+    else if (act === 'redit') startRecurEdit(id);
+    return;
+  }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.matches?.('.day-seg[role="tab"]')) {
+    e.preventDefault();
+    const idx = DAY_KEYS.indexOf(e.target.dataset.day);
+    if (idx >= 0) {
+      const nextDay = DAY_KEYS[(idx + (e.key === 'ArrowRight' ? 1 : -1) + DAY_KEYS.length) % DAY_KEYS.length];
+      state.selectedDay = nextDay;
+      listScrollTop = 0;
+      saveLocal();
+      render();
+      app.querySelector(`.day-seg[data-day="${nextDay}"]`)?.focus({ preventScroll: true });
+    }
+    return;
   }
   if (e.key === 'Escape' && e.target.id === 'main-input') {
     if (composerEditId) cancelEdit();
-    else if (!platform.isMobile) collapseWindow();
+    else if (platformProfile.capabilities.miniBar) collapseWindow();
     else e.target.blur();
   }
   if (e.key === 'Escape' && windowUI.mode === 'quick') { e.preventDefault(); closeQuickCapture(); }
@@ -718,7 +894,7 @@ function handleDeepLink(rawUrl) {
 
 window.__floatingTodoHandleBack = () => {
   if (classificationUI.hasAutocomplete()) { classificationUI.closeAutocomplete(); return true; }
-  if (hasOpenMenu()) { closeMenu(); return true; }
+  if (hasOpenMenu()) { closeMenu({ restoreFocus: true }); return true; }
   if (closeTopModal()) return true;
   if (dragSort.isDragging()) { dragSort.cancel(); return true; }
   if (composerEditId) { cancelEdit(); return true; }
@@ -733,7 +909,7 @@ if (!platform.isMobile) {
   bridge.listen?.('quick-capture', () => { triggerQuickCapture(); });
   bridge.listen?.('toggle-passthrough', () => {
     state.settings.clickThrough = !state.settings.clickThrough;
-    save();
+    saveLocal();
     syncOpenSettingsSwitches(state.settings);
     chromeUI.applyWindowChrome();
   });
@@ -741,7 +917,7 @@ if (!platform.isMobile) {
     if (!platform.isWindows) return;
     state.settings.showOnDesktop = !state.settings.showOnDesktop;
     if (state.settings.showOnDesktop) state.settings.alwaysOnTop = false;
-    save();
+    saveLocal();
     syncOpenSettingsSwitches(state.settings);
     render();
   });
@@ -764,7 +940,7 @@ syncStore.canSync = () =>
   !recurEditId &&
   !document.querySelector('.overlay:not(.sync-overlay)');
 syncStore.start();
-if (!platform.isMobile) updateChecker.start();
+if (platformProfile.capabilities.nativeUpdates) updateChecker.start();
 
 window.addEventListener('pagehide', () => { if (memoSaveTimer) save(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && memoSaveTimer) save(); });
@@ -783,6 +959,7 @@ window.addEventListener('beforeunload', () => {
   clearTimeout(memoSaveTimer);
   updateChecker.stop();
   syncStore.stop();
+  chromeUI.dispose();
   dragSort.dispose();
   mobileViewport.dispose();
   classificationUI.destroy();

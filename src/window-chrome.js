@@ -2,9 +2,11 @@
  * Windows/Linux theme, iOS/Android status bar & backing color), and Windows desktop mode. */
 import { rgbToHex } from './shared.js';
 import { normalizeOpacity } from './task-actions.js';
+import { createPlatformProfile } from './platform-profile.js';
 
 export function createWindowChromeController({
   platform,
+  platformProfile = platform?.profile || createPlatformProfile(platform),
   bridge,
   windowUI,
   getState,
@@ -12,6 +14,7 @@ export function createWindowChromeController({
   render,
   onSurfaceChange = () => {},
   doc = document,
+  win = typeof window !== 'undefined' ? window : null,
 }) {
   let appliedWindowMode = null;
   let pendingWindowMode = null;
@@ -22,10 +25,36 @@ export function createWindowChromeController({
   let pendingNativeSurface = null;
   let pendingNativeSurfaceRetry = false;
   let nativeGlassUnsupported = false;
+  const prefersDarkMedia = win?.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
+
+  function resolveEffectiveTheme(appearance) {
+    if (appearance === 'dark') return 'dark';
+    if (appearance === 'light') return 'light';
+    return prefersDarkMedia?.matches ? 'dark' : 'light';
+  }
+
+  function applyResolvedTheme(appearance) {
+    const root = doc.documentElement;
+    if (!root?.dataset) return;
+    root.dataset.resolvedTheme = resolveEffectiveTheme(appearance);
+  }
+
+  const onColorSchemeChange = () => {
+    const appearance = getState()?.settings?.appearance || 'system';
+    applyResolvedTheme(appearance);
+    if (appearance === 'system') syncNativeSurface();
+  };
+  if (prefersDarkMedia) {
+    if (typeof prefersDarkMedia.addEventListener === 'function') {
+      prefersDarkMedia.addEventListener('change', onColorSchemeChange);
+    } else if (typeof prefersDarkMedia.addListener === 'function') {
+      prefersDarkMedia.addListener(onColorSchemeChange);
+    }
+  }
 
   function wantsNativeLiquidGlass() {
     if (
-      !platform.isMac ||
+      !platformProfile.capabilities.liquidGlass ||
       platform.isMobile ||
       !platform.isNative ||
       !bridge.invoke ||
@@ -38,7 +67,7 @@ export function createWindowChromeController({
   }
 
   function shouldShowShadowToggle() {
-    if (platform.isMobile) return false;
+    if (!platformProfile.capabilities.windowControls || platform.isMobile) return false;
     return !wantsNativeLiquidGlass();
   }
 
@@ -240,7 +269,10 @@ export function createWindowChromeController({
     const settings = getState().settings;
     const surface = resolvedSurfaceStyle();
     const opacity = resolvedOpacity(settings);
-    root.dataset.theme = settings.appearance;
+    const appearance = settings.appearance || 'system';
+    root.dataset.theme = appearance;
+    root.dataset.resolvedTheme = resolveEffectiveTheme(appearance);
+    root.dataset.platformStyle = platformProfile.visualStyle;
     root.dataset.surface = surface;
     root.dataset.shadow = settings.shadowEnabled !== false ? 'on' : 'off';
     root.style.setProperty('--opacity', String(opacity));
@@ -258,10 +290,20 @@ export function createWindowChromeController({
     }
   }
 
+  function dispose() {
+    if (!prefersDarkMedia) return;
+    if (typeof prefersDarkMedia.removeEventListener === 'function') {
+      prefersDarkMedia.removeEventListener('change', onColorSchemeChange);
+    } else if (typeof prefersDarkMedia.removeListener === 'function') {
+      prefersDarkMedia.removeListener(onColorSchemeChange);
+    }
+  }
+
   return {
     resolvedSurfaceStyle,
     shouldShowShadowToggle,
     applyWindowChrome,
     retryNativeSurfaceOnResize,
+    dispose,
   };
 }

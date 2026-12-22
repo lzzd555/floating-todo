@@ -94,13 +94,20 @@ export function deleteTask(state, id, day) {
   return state.itemsByDay[day].length !== before;
 }
 
-export function updateTask(state, id, day, { title, detail, classification } = {}) {
+export function updateTask(state, id, day, { title, detail, time, classification } = {}) {
   const arr = state.itemsByDay[day];
   if (!arr) return null;
   const item = arr.find((entry) => entry.id === id);
   if (!item) return null;
   if (title !== undefined && String(title).trim()) item.title = String(title).trim();
   if (detail !== undefined) item.detail = String(detail).trim();
+  if (time !== undefined) {
+    const nextTime = time ? String(time).trim() : null;
+    if (nextTime !== (item.time ?? null)) {
+      item.time = nextTime;
+      item.notified = false;
+    }
+  }
   if (classification) {
     item.projectId = classification.projectId ?? null;
     item.tagIds = [...(classification.tagIds ?? [])];
@@ -183,12 +190,19 @@ export function deleteRecurringTask(state, id) {
   return state.recurringItems.length !== before;
 }
 
-export function updateRecurringTaskTitle(state, id, title, classification = null) {
+export function updateRecurringTaskTitle(state, id, title, classification = null, time = undefined) {
   const trimmed = String(title ?? '').trim();
   if (!trimmed) return null;
   const item = state.recurringItems.find((entry) => entry.id === id);
   if (!item) return null;
   item.title = trimmed;
+  if (time !== undefined) {
+    const nextTime = time ? String(time).trim() : null;
+    if (nextTime !== (item.time ?? null)) {
+      item.time = nextTime;
+      item.notified = false;
+    }
+  }
   if (classification) {
     item.projectId = classification.projectId ?? null;
     item.tagIds = [...(classification.tagIds ?? [])];
@@ -220,4 +234,63 @@ export function unpinRecurringTask(state, id, todayIso) {
   delete item.lastDone;
   state.itemsByDay.today.unshift(item);
   return item;
+}
+
+export function captureTaskDeleteSnapshot(state, id, day) {
+  const arr = state.itemsByDay[day];
+  if (!arr) return null;
+  const index = arr.findIndex((entry) => entry.id === id);
+  if (index < 0) return null;
+  return {
+    kind: 'task',
+    day,
+    entries: [{ index, item: structuredClone(arr[index]) }],
+  };
+}
+
+export function captureRecurringDeleteSnapshot(state, id) {
+  const index = state.recurringItems.findIndex((entry) => entry.id === id);
+  if (index < 0) return null;
+  return {
+    kind: 'recurring',
+    entries: [{ index, item: structuredClone(state.recurringItems[index]) }],
+  };
+}
+
+export function captureClearCompletedSnapshot(state, day, predicate = () => true) {
+  const arr = state.itemsByDay[day];
+  if (!arr) return null;
+  const entries = [];
+  arr.forEach((entry, index) => {
+    if (entry.completed && predicate(entry)) {
+      entries.push({ index, item: structuredClone(entry) });
+    }
+  });
+  if (!entries.length) return null;
+  return {
+    kind: 'clear',
+    day,
+    entries,
+  };
+}
+
+export function restoreDeleteSnapshot(state, snapshot) {
+  if (!snapshot?.entries?.length) return [];
+  const targetList = snapshot.kind === 'recurring'
+    ? state.recurringItems
+    : state.itemsByDay[snapshot.day];
+  if (!targetList) return [];
+
+  const existingIds = new Set(targetList.map((entry) => entry.id));
+  const restored = [];
+  const sorted = [...snapshot.entries].sort((a, b) => a.index - b.index);
+  for (const { index, item } of sorted) {
+    if (existingIds.has(item.id)) continue;
+    const copy = structuredClone(item);
+    const pos = Math.max(0, Math.min(index, targetList.length));
+    targetList.splice(pos, 0, copy);
+    existingIds.add(copy.id);
+    restored.push(copy);
+  }
+  return restored;
 }

@@ -60,7 +60,7 @@ export function linkify(text) {
     const { url, trailing } = splitTrailingUrlPunctuation(match[0]);
     if (url.length > 'https://'.length) {
       const safeUrl = esc(url);
-      result += `<a data-link="${safeUrl}">${safeUrl}</a>${esc(trailing)}`;
+      result += `<a href="${safeUrl}" data-link="${safeUrl}" rel="noopener noreferrer">${safeUrl}</a>${esc(trailing)}`;
     } else {
       result += esc(match[0]);
     }

@@ -16,6 +16,10 @@ import {
   updateRecurringTaskTitle,
   pinTaskAsRecurring,
   unpinRecurringTask,
+  captureTaskDeleteSnapshot,
+  captureRecurringDeleteSnapshot,
+  captureClearCompletedSnapshot,
+  restoreDeleteSnapshot,
 } from '../src/task-actions.js';
 
 test('createDefaultState initializes 70% opacity, shadowEnabled, remindersEnabled, and omits legacy surfaceStyle', () => {
@@ -108,4 +112,76 @@ test('recurring toggle streak tracking, title update validation, and pin/unpin t
   assert.equal('scheduledDate' in pinned, false);
   assert.equal(s.recurringItems[0].id, 'h');
   assert.equal(deleteRecurringTask(s, 'h'), true);
+});
+
+test('reminder time can be updated or cleared and resets notified only on change', () => {
+  const s = createDefaultState({ today: '2026-10-20' });
+  const t = addTask(s, { id: 't1', title: '开会', day: 'today', time: '09:00' });
+  t.notified = true;
+
+  // Editing title without specifying time keeps time and notified intact.
+  updateTask(s, 't1', 'today', { title: '团队开会' });
+  assert.equal(t.time, '09:00');
+  assert.equal(t.notified, true);
+
+  // Updating reminder time resets notified flag.
+  updateTask(s, 't1', 'today', { time: '16:30' });
+  assert.equal(t.time, '16:30');
+  assert.equal(t.notified, false);
+
+  // Clearing reminder time sets time to null.
+  t.notified = true;
+  updateTask(s, 't1', 'today', { time: null });
+  assert.equal(t.time, null);
+  assert.equal(t.notified, false);
+
+  const h = addRecurringTask(s, { id: 'h1', title: '运动', time: '07:30' });
+  h.notified = true;
+  updateRecurringTaskTitle(s, 'h1', '夜跑', null, '20:00');
+  assert.equal(h.title, '夜跑');
+  assert.equal(h.time, '20:00');
+  assert.equal(h.notified, false);
+});
+
+test('undo delete snapshots restore single task, recurring habit with streak, and batch clear-completed at original positions', () => {
+  const s = createDefaultState({ today: '2026-10-20' });
+  addTask(s, { id: 't3', title: '第三', day: 'today' });
+  addTask(s, { id: 't2', title: '第二', day: 'today', time: '14:00' });
+  addTask(s, { id: 't1', title: '第一', day: 'today' });
+  assert.deepEqual(s.itemsByDay.today.map((t) => t.id), ['t1', 't2', 't3']);
+
+  // Delete middle task and restore at exact original index.
+  const snapSingle = captureTaskDeleteSnapshot(s, 't2', 'today');
+  deleteTask(s, 't2', 'today');
+  assert.deepEqual(s.itemsByDay.today.map((t) => t.id), ['t1', 't3']);
+  const restoredSingle = restoreDeleteSnapshot(s, snapSingle);
+  assert.equal(restoredSingle.length, 1);
+  assert.deepEqual(s.itemsByDay.today.map((t) => t.id), ['t1', 't2', 't3']);
+  assert.equal(s.itemsByDay.today[1].time, '14:00');
+
+  // Re-applying snapshot is idempotent (no duplicate).
+  assert.equal(restoreDeleteSnapshot(s, snapSingle).length, 0);
+
+  // Delete recurring habit with streak and restore intact.
+  const h = addRecurringTask(s, { id: 'h1', title: '喝水' });
+  h.streak = 5;
+  h.lastDone = '2026-10-20';
+  h.completed = true;
+  const snapRecur = captureRecurringDeleteSnapshot(s, 'h1');
+  deleteRecurringTask(s, 'h1');
+  assert.equal(s.recurringItems.length, 0);
+  restoreDeleteSnapshot(s, snapRecur);
+  assert.equal(s.recurringItems.length, 1);
+  assert.equal(s.recurringItems[0].streak, 5);
+  assert.equal(s.recurringItems[0].completed, true);
+
+  // Batch clear completed and restore all removed items cleanly in exact pre-clear order.
+  toggleTask(s, 't1', 'today');
+  toggleTask(s, 't3', 'today');
+  const orderBeforeClear = s.itemsByDay.today.map((t) => t.id);
+  const snapClear = captureClearCompletedSnapshot(s, 'today');
+  assert.equal(clearCompletedTasks(s, 'today'), 2);
+  assert.deepEqual(s.itemsByDay.today.map((t) => t.id), ['t2']);
+  restoreDeleteSnapshot(s, snapClear);
+  assert.deepEqual(s.itemsByDay.today.map((t) => t.id), orderBeforeClear);
 });

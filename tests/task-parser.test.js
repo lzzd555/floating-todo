@@ -58,19 +58,19 @@ test('linkify escapes HTML safely without corrupting quoted or parenthesized URL
   assert.equal(esc(`<a "x"&'y'>`), '&lt;a &quot;x&quot;&amp;&#39;y&#39;&gt;');
   assert.equal(
     linkify('查看 "https://example.com/a?x=1&y=2"'),
-    '查看 &quot;<a data-link="https://example.com/a?x=1&amp;y=2">https://example.com/a?x=1&amp;y=2</a>&quot;',
+    '查看 &quot;<a href="https://example.com/a?x=1&amp;y=2" data-link="https://example.com/a?x=1&amp;y=2" rel="noopener noreferrer">https://example.com/a?x=1&amp;y=2</a>&quot;',
   );
   assert.equal(
     linkify('参考 (https://example.com/foo).'),
-    '参考 (<a data-link="https://example.com/foo">https://example.com/foo</a>).',
+    '参考 (<a href="https://example.com/foo" data-link="https://example.com/foo" rel="noopener noreferrer">https://example.com/foo</a>).',
   );
   assert.equal(
     linkify('维基 https://en.wikipedia.org/wiki/Foo_(bar)'),
-    '维基 <a data-link="https://en.wikipedia.org/wiki/Foo_(bar)">https://en.wikipedia.org/wiki/Foo_(bar)</a>',
+    '维基 <a href="https://en.wikipedia.org/wiki/Foo_(bar)" data-link="https://en.wikipedia.org/wiki/Foo_(bar)" rel="noopener noreferrer">https://en.wikipedia.org/wiki/Foo_(bar)</a>',
   );
   assert.equal(
     linkify('<script>https://evil.test"onclick="x</script>'),
-    '&lt;script&gt;<a data-link="https://evil.test">https://evil.test</a>&quot;onclick=&quot;x&lt;/script&gt;',
+    '&lt;script&gt;<a href="https://evil.test" data-link="https://evil.test" rel="noopener noreferrer">https://evil.test</a>&quot;onclick=&quot;x&lt;/script&gt;',
   );
 });
 

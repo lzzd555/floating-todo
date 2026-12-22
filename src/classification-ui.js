@@ -13,6 +13,7 @@ export function createClassificationUI({ getState, save, render, openSettings })
   let active = null;
   let choices = [];
   let selected = 0;
+  let userNavigated = false;
   let composing = false;
   let noticeTimer = null;
 
@@ -29,7 +30,9 @@ export function createClassificationUI({ getState, save, render, openSettings })
 
   function filterBar() {
     cleanFilters();
-    const project = getState().projects.find((p) => p.id === filters.project);
+    const state = getState();
+    if (!state.projects.length && !state.tags.length && !hasFilters()) return '';
+    const project = state.projects.find((p) => p.id === filters.project);
     const projectTitle = project?.name || (filters.project === 'none' ? '无项目' : '全部项目');
     const caret = '<span class="filter-caret" aria-hidden="true"><svg viewBox="0 0 10 6" width="9" height="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="1.5 1.5 5 4.8 8.5 1.5"/></svg></span>';
     return `<div class="filter-bar" aria-label="分类筛选">
@@ -52,23 +55,67 @@ export function createClassificationUI({ getState, save, render, openSettings })
     const project = state.projects.find((p) => p.id === task.projectId);
     if (!tags.length && !project) return '';
     const limit = compact ? 3 : 4;
-    return `<button type="button" class="task-categories" data-class-ui="task" data-task="${esc(task.id)}" aria-label="编辑项目与标签：${esc([project?.name, ...tags.map((t) => t.name)].filter(Boolean).join('、'))}" title="${esc([project ? '项目：' + project.name : '', ...tags.map((t) => '#' + t.name)].filter(Boolean).join(' · '))}">
-      ${tags.slice(0, limit).map((t) => `<span title="${esc(t.name)}">${dot(t.color)}</span>`).join('')}
-      ${tags.length > limit ? `<span class="tag-overflow">+${tags.length - limit}</span>` : ''}
-      ${!tags.length && project ? (compact ? `<span title="${esc(project.name)}">${dot(project.color)}</span>` : `<span class="project-caption">${esc(project.name)}</span>`) : ''}
-    </button>`;
+    const ariaText = [project?.name, ...tags.map((t) => t.name)].filter(Boolean).join('、');
+    const titleText = [project ? '项目：' + project.name : '', ...tags.map((t) => '#' + t.name)].filter(Boolean).join(' · ');
+    if (compact) {
+      return `<button type="button" class="task-categories" data-class-ui="task" data-task="${esc(task.id)}" aria-label="编辑项目与标签：${esc(ariaText)}" title="${esc(titleText)}">
+        ${tags.slice(0, limit).map((t) => `<span title="${esc(t.name)}">${dot(t.color)}</span>`).join('')}
+        ${tags.length > limit ? `<span class="tag-overflow">+${tags.length - limit}</span>` : ''}
+        ${!tags.length && project ? `<span title="${esc(project.name)}">${dot(project.color)}</span>` : ''}
+      </button>`;
+    }
+    const projectHtml = project
+      ? `<span class="project-badge" style="--category-color:${project.color}"><span class="project-dot" aria-hidden="true"></span><span class="project-caption">${esc(project.name)}</span></span>`
+      : '';
+    const tagsHtml = tags.slice(0, limit)
+      .map((t) => `<span class="tag-pill" title="#${esc(t.name)}">${dot(t.color)}<span class="tag-name">${esc(t.name)}</span></span>`)
+      .join('');
+    const overflowHtml = tags.length > limit ? `<span class="tag-overflow">+${tags.length - limit}</span>` : '';
+    return `<button type="button" class="task-categories" data-class-ui="task" data-task="${esc(task.id)}" aria-label="编辑项目与标签：${esc(ariaText)}" title="${esc(titleText)}">${projectHtml}${tagsHtml}${overflowHtml}</button>`;
   }
 
-  function showNotice(message, hidden = false) {
+  function clearNotice() {
     clearTimeout(noticeTimer);
+    noticeTimer = null;
     document.querySelector('.classification-notice')?.remove();
+  }
+
+  function showNotice(message, options = false) {
+    clearNotice();
+    const opts = typeof options === 'boolean'
+      ? { hidden: options }
+      : (options && typeof options === 'object' ? options : {});
+    const {
+      hidden = false,
+      actionLabel = hidden ? '清除筛选查看' : '',
+      onAction = null,
+      duration = hidden ? 6000 : 5000,
+      variant = 'default',
+    } = opts;
     const notice = document.createElement('div');
     notice.className = 'classification-notice';
+    if (variant && variant !== 'default') notice.dataset.variant = variant;
     notice.setAttribute('role', 'status');
-    notice.innerHTML = `<span>${esc(message)}</span>${hidden ? '<button type="button" data-class-ui="clear">清除筛选查看</button>' : ''}<button type="button" aria-label="关闭提示">×</button>`;
-    notice.lastElementChild.onclick = () => notice.remove();
+    notice.setAttribute('aria-live', 'polite');
+    const actionHtml = actionLabel
+      ? `<button type="button" class="toast-action" ${hidden && !onAction ? 'data-class-ui="clear"' : 'data-toast-action'}>${esc(actionLabel)}</button>`
+      : '';
+    notice.innerHTML = `<span>${esc(message)}</span>${actionHtml}<button type="button" class="toast-close" aria-label="关闭提示">×</button>`;
+    if (onAction) {
+      let triggered = false;
+      notice.querySelector('[data-toast-action]')?.addEventListener('click', () => {
+        if (triggered) return;
+        triggered = true;
+        clearNotice();
+        onAction();
+      });
+    }
+    notice.querySelector('.toast-close')?.addEventListener('click', () => clearNotice());
     document.body.appendChild(notice);
-    noticeTimer = setTimeout(() => notice.remove(), 6000);
+    noticeTimer = setTimeout(() => {
+      notice.remove();
+      noticeTimer = null;
+    }, duration);
   }
 
   function closeAutocomplete() {
@@ -81,6 +128,7 @@ export function createClassificationUI({ getState, save, render, openSettings })
     }
     input = null;
     active = null;
+    userNavigated = false;
   }
 
   function positionPopup() {
@@ -150,6 +198,7 @@ export function createClassificationUI({ getState, save, render, openSettings })
     active = token;
     choices = suggestions(getState(), active);
     selected = 0;
+    userNavigated = false;
     popup = document.createElement('div');
     popup.className = 'category-suggestions';
     popup.id = 'category-suggestions';
@@ -350,12 +399,28 @@ export function createClassificationUI({ getState, save, render, openSettings })
     if (['ArrowDown', 'ArrowUp'].includes(e.key) && choices.length) {
       e.preventDefault();
       e.stopImmediatePropagation();
+      userNavigated = true;
       selected = (selected + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
       highlight();
-    } else if (((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) && choices.length) {
+    } else if (e.key === 'Tab' && !e.shiftKey && choices.length) {
       e.preventDefault();
       e.stopImmediatePropagation();
       selectOption(selected);
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      const choice = choices[selected];
+      const hasDifferingCandidate = Boolean(
+        choice &&
+        !choice.create &&
+        active?.query?.trim() &&
+        nameKey(choice.name) !== nameKey(active.query),
+      );
+      if (choices.length && (userNavigated || hasDifferingCandidate)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        selectOption(selected);
+      } else {
+        closeAutocomplete();
+      }
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -407,6 +472,7 @@ export function createClassificationUI({ getState, save, render, openSettings })
     openTaskCategories,
     openManager,
     showNotice,
+    clearNotice,
     afterRender,
     closeAutocomplete,
     hasAutocomplete: () => Boolean(popup),

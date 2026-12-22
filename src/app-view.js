@@ -7,23 +7,35 @@ import { recentTasks } from './todo-order.js';
 
 const CONFETTI_COLORS = ['#007aff', '#28cd41', '#ff9500', '#ff3b30', '#af52de'];
 
-export function buildRowHtml(it, day, kind, { compact, classificationUI }) {
+export function buildRowHtml(it, day, kind, { compact, classificationUI, rowActionMode = 'hover-overlay' }) {
   const safeId = esc(it.id);
   const safeDay = esc(day);
+  const safeTitle = esc(it.title);
   const badge = kind === 'recurring' && compact ? `<span class="badge">${ICONS.repeat}</span>` : '';
   const detail = !compact && it.detail ? `<div class="detail">${linkify(it.detail)}</div>` : '';
+  const menuOnly = rowActionMode === 'menu-only';
   let actions = '';
   if (!compact) {
     if (kind === 'recurring') {
+      if (menuOnly) {
+        actions = `<div class="actions">
+          <button type="button" class="icon-btn sm" data-act="rmenu" data-id="${safeId}" title="更多" aria-label="更多操作：${safeTitle}" aria-haspopup="menu">${ICONS.dots}</button>
+        </div>`;
+      } else {
+        actions = `<div class="actions">
+          <button type="button" class="icon-btn sm" data-class-ui="task" data-task="${safeId}" title="项目与标签" aria-label="项目与标签：${safeTitle}">#</button>
+          <button type="button" class="icon-btn sm" data-act="unpin" data-id="${safeId}" title="取消每天" aria-label="取消每天：${safeTitle}">${ICONS.pinOff}</button>
+          <button type="button" class="icon-btn sm" data-act="rdel" data-id="${safeId}" title="删除" aria-label="删除每天待办：${safeTitle}">${ICONS.trash}</button>
+        </div>`;
+      }
+    } else if (menuOnly) {
       actions = `<div class="actions">
-        <button type="button" class="icon-btn sm" data-class-ui="task" data-task="${safeId}" title="项目与标签">#</button>
-        <button type="button" class="icon-btn sm" data-act="unpin" data-id="${safeId}" title="取消每天">${ICONS.pinOff}</button>
-        <button type="button" class="icon-btn sm" data-act="rdel" data-id="${safeId}" title="删除">${ICONS.trash}</button>
+        <button type="button" class="icon-btn sm" data-act="menu" data-id="${safeId}" data-day="${safeDay}" title="更多" aria-label="更多操作：${safeTitle}" aria-haspopup="menu">${ICONS.dots}</button>
       </div>`;
     } else {
       actions = `<div class="actions">
-        <button type="button" class="icon-btn sm" data-act="menu" data-id="${safeId}" data-day="${safeDay}" title="更多">${ICONS.dots}</button>
-        <button type="button" class="icon-btn sm" data-act="del" data-id="${safeId}" data-day="${safeDay}" title="删除">${ICONS.trash}</button>
+        <button type="button" class="icon-btn sm" data-act="menu" data-id="${safeId}" data-day="${safeDay}" title="更多" aria-label="更多操作：${safeTitle}" aria-haspopup="menu">${ICONS.dots}</button>
+        <button type="button" class="icon-btn sm" data-act="del" data-id="${safeId}" data-day="${safeDay}" title="删除" aria-label="删除：${safeTitle}">${ICONS.trash}</button>
       </div>`;
     }
   }
@@ -35,14 +47,14 @@ export function buildRowHtml(it, day, kind, { compact, classificationUI }) {
       : '';
   const meta = classificationUI.rowMetadata(it, compact);
   return `<div class="row ${it.completed ? 'done' : ''}" data-row="${safeId}" data-kind="${kind}" data-day="${safeDay}"${classificationUI.rowStyle(it)}>
-    <div class="check ${it.completed ? 'on' : ''}" data-act="${kind === 'recurring' ? 'rtoggle' : 'toggle'}" data-id="${safeId}" data-day="${safeDay}">${it.completed ? ICONS.check : ''}</div>
-    <div class="body" data-act="${editAct}" data-id="${safeId}" data-day="${safeDay}">
-      <div class="title">${esc(it.title)}${timeChip}${streakChip}</div>
+    <button type="button" class="check ${it.completed ? 'on' : ''}" role="checkbox" aria-checked="${Boolean(it.completed)}" aria-label="${it.completed ? '标记未完成' : '完成'}：${safeTitle}" data-act="${kind === 'recurring' ? 'rtoggle' : 'toggle'}" data-id="${safeId}" data-day="${safeDay}">${it.completed ? ICONS.check : ''}</button>
+    <div class="body" tabindex="0" aria-label="编辑待办：${safeTitle}" data-act="${editAct}" data-id="${safeId}" data-day="${safeDay}">
+      <div class="title">${safeTitle}${timeChip}${streakChip}</div>
       ${compact ? '' : meta}
       ${detail}
     </div>
     ${compact ? meta : ''}${badge}${actions}
-    <button type="button" class="drag-handle" title="拖拽排序（Alt + ↑ / ↓）" aria-label="拖拽排序：${esc(it.title)}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">${ICONS.grip}</button>
+    <button type="button" class="drag-handle" title="拖拽排序（Alt + ↑ / ↓）" aria-label="拖拽排序：${safeTitle}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown">${ICONS.grip}</button>
   </div>`;
 }
 
@@ -77,16 +89,20 @@ export function buildPanelHtml({
   today,
   compact,
   isMobile,
+  platformProfile = null,
   classificationUI,
   draft,
   composerEditId,
   recurDraft,
   recurringComposerOpen,
+  recurringCollapsed = false,
 }) {
   const day = compact ? 'today' : state.selectedDay;
   const recurring = state.recurringItems.filter(classificationUI.filtered);
   const showRecurring = day === 'today' && (recurring.length > 0 || recurringComposerOpen);
   const cnt = incompleteCount(state);
+  const showMiniBar = platformProfile ? Boolean(platformProfile.capabilities.miniBar) : !isMobile;
+  const rowActionMode = platformProfile?.interaction?.rowActionMode || (isMobile ? 'menu-only' : 'hover-overlay');
   let html = '';
 
   if (!compact) {
@@ -94,37 +110,49 @@ export function buildPanelHtml({
     html += `<div class="header">
       <div class="titles"><h1>悬浮待办</h1><p>${sub}</p></div>
       <div class="spacer"></div>
-      ${isMobile ? '' : `<button type="button" class="count-pill ${cnt === 0 ? 'zero' : ''}" data-act="collapse" title="收起为悬浮栏" aria-label="${cnt} 件待办，收起为悬浮栏">${cnt > 99 ? '99+' : cnt}</button>`}
-      <button type="button" class="icon-btn" data-act="settings" title="设置">${ICONS.gear}</button>
+      ${showMiniBar ? `<button type="button" class="count-pill ${cnt === 0 ? 'zero' : ''}" data-act="collapse" title="收起为悬浮栏" aria-label="${cnt} 件待办，收起为悬浮栏">${cnt > 99 ? '99+' : cnt}</button>` : ''}
+      <button type="button" class="icon-btn" data-act="settings" title="设置" aria-label="设置">${ICONS.gear}</button>
     </div>`;
 
-    html += '<div class="day-picker">';
+    html += '<div class="day-picker" role="tablist" aria-label="日期切换">';
     DAY_KEYS.forEach((d, i) => {
-      html += `<div class="day-seg ${state.selectedDay === d ? 'sel' : ''}" data-act="day" data-day="${d}">
+      const isSel = state.selectedDay === d;
+      html += `<button type="button" class="day-seg ${isSel ? 'sel' : ''}" role="tab" aria-selected="${isSel}" data-act="day" data-day="${d}">
         <span class="t">${DAY_TITLE[d]}</span><span class="d">${formatDateLabel(today, i)}</span>
-      </div>`;
+      </button>`;
     });
     html += '</div>';
     html += classificationUI.filterBar();
   } else {
     html += `<div class="compact-topbar">
       ${classificationUI.filterBar()}
-      <button type="button" class="icon-btn sm expand-btn" data-act="expand" title="放大">${ICONS.expand}</button>
+      <button type="button" class="icon-btn sm expand-btn" data-act="expand" title="放大" aria-label="放大">${ICONS.expand}</button>
     </div>`;
   }
 
   if (showRecurring) {
-    html += `<div class="recurring"><div class="head">
-      <span class="ic">${ICONS.repeat}</span><span>每天</span><div class="spacer"></div>`;
+    const isCollapsed = !compact && recurringCollapsed && !recurringComposerOpen;
+    const recurringDone = recurring.filter((it) => it.completed).length;
+    html += `<div class="recurring${isCollapsed ? ' collapsed' : ''}"><div class="head">
+      ${compact
+        ? `<span class="ic">${ICONS.repeat}</span><span>每天</span>`
+        : `<button type="button" class="recurring-toggle" data-act="rcollapse" aria-expanded="${!isCollapsed}" aria-label="${isCollapsed ? '展开每天待办' : '折叠每天待办'}">
+            <span class="ic">${ICONS.repeat}</span><span>每天</span>
+            <span class="recurring-count">${recurringDone}/${recurring.length}</span>
+            <span class="recurring-chev" aria-hidden="true">${ICONS.chevron}</span>
+          </button>`}
+      <div class="spacer"></div>`;
     if (!compact) {
-      html += `<button type="button" class="icon-btn sm" data-act="raddtoggle" title="添加每天常驻待办">${ICONS.plus}</button>`;
+      html += `<button type="button" class="icon-btn sm" data-act="raddtoggle" title="添加每天常驻待办" aria-label="添加每天常驻待办" aria-expanded="${Boolean(recurringComposerOpen)}">${ICONS.plus}</button>`;
     }
     html += '</div>';
-    recurring.forEach((it) => { html += buildRowHtml(it, 'today', 'recurring', { compact, classificationUI }); });
-    if (!compact && recurringComposerOpen) {
-      html += `<div class="composer sm"><span class="ic">${ICONS.repeat}</span>
-        <input id="recur-input" placeholder="添加每天常驻待办" value="${esc(recurDraft)}"/>
-        <button type="button" class="send" data-act="raddsubmit">${ICONS.arrowUp}</button></div>`;
+    if (!isCollapsed) {
+      recurring.forEach((it) => { html += buildRowHtml(it, 'today', 'recurring', { compact, classificationUI, rowActionMode }); });
+      if (!compact && recurringComposerOpen) {
+        html += `<div class="composer sm"><span class="ic">${ICONS.repeat}</span>
+          <input id="recur-input" placeholder="添加每天常驻待办" value="${esc(recurDraft)}"/>
+          <button type="button" class="send" data-act="raddsubmit" title="提交每天待办" aria-label="提交每天待办">${ICONS.arrowUp}</button></div>`;
+      }
     }
     html += '</div>';
   }
@@ -144,7 +172,7 @@ export function buildPanelHtml({
     html += `<div class="empty"><div class="ic">${ICONS.note}</div><div class="a">${a}</div><div class="b">${b}</div></div>`;
   } else {
     html += '<div class="list">';
-    list.forEach((it) => { html += buildRowHtml(it, day, 'normal', { compact, classificationUI }); });
+    list.forEach((it) => { html += buildRowHtml(it, day, 'normal', { compact, classificationUI, rowActionMode }); });
     html += '</div>';
   }
 
@@ -156,14 +184,14 @@ export function buildPanelHtml({
     html += `<div class="composer main-composer">
       <span class="ic">${composerEditId ? ICONS.pencil : ICONS.plus}</span>
       <input id="main-input" placeholder="${composerEditId ? '编辑待办标题' : '添加' + DAY_TITLE[state.selectedDay] + '待办'}" value="${esc(draft)}"/>
-      ${composerEditId ? `<button type="button" class="icon-btn sm" data-act="canceledit">${ICONS.x}</button>` : ''}
-      <button type="button" class="send ${draft.trim() ? '' : 'off'}" data-act="submit">${ICONS.arrowUp}</button>
+      ${composerEditId ? `<button type="button" class="icon-btn sm" data-act="canceledit" title="取消编辑" aria-label="取消编辑">${ICONS.x}</button>` : ''}
+      <button type="button" class="send ${draft.trim() ? '' : 'off'}" data-act="submit" title="${composerEditId ? '保存修改' : '添加待办'}" aria-label="${composerEditId ? '保存修改' : '添加待办'}">${ICONS.arrowUp}</button>
     </div>`;
 
     if (state.settings.memoEnabled) {
-      html += `<div class="memo${state.memo.expanded ? ' expanded' : ''}"><div class="head" data-act="memotoggle">
+      html += `<div class="memo${state.memo.expanded ? ' expanded' : ''}"><button type="button" class="head" data-act="memotoggle" aria-expanded="${Boolean(state.memo.expanded)}" aria-controls="memo-input">
         <span class="ic">${ICONS.note}</span><span>全局备忘录</span><div class="spacer"></div>
-        <span class="memo-chev">${ICONS.chevron}</span></div>`;
+        <span class="memo-chev" aria-hidden="true">${ICONS.chevron}</span></button>`;
       if (state.memo.expanded) {
         html += `<textarea id="memo-input" placeholder="记录临时想法、链接、会议号">${esc(state.memo.text)}</textarea>`;
       }
@@ -175,6 +203,9 @@ export function buildPanelHtml({
 }
 
 export function celebrate(anchorEl) {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+    return;
+  }
   const r = anchorEl.getBoundingClientRect();
   const cx = r.left + r.width / 2;
   const cy = r.top + r.height / 2;
