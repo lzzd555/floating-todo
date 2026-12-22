@@ -251,7 +251,9 @@ export function createPlatformBridge({
   function setupDeepLinks(handler) {
     const dispatch = (payload) => {
       if (typeof payload === 'string') handler(payload);
-      else if (Array.isArray(payload)) payload.forEach((url) => handler(url));
+      else if (Array.isArray(payload)) {
+        for (const url of payload) handler(url);
+      }
     };
 
     listen('deep-link', (event) => dispatch(event?.payload));

@@ -35,18 +35,23 @@ async function boot(page) {
   await page.locator('[data-act="settings"]').click(); await page.locator('[data-s="lan"]').click();
 }
 test('LAN enable, short-code pairing and revocation retain a clear local control flow', async ({ page }) => {
-  await boot(page); await page.locator('[data-lan-enabled]').check(); await page.locator('[data-lan-name]').fill('办公室'); await page.locator('[data-lan-save]').click();
+  await boot(page);
+  await expect(page.locator('[data-lan-active-panel]')).toBeHidden();
+  await page.locator('[data-lan-enabled]').click(); await page.locator('[data-lan-name]').fill('办公室'); await page.locator('[data-lan-save]').click();
+  await expect(page.locator('[data-lan-active-panel]')).toBeVisible();
   await expect(page.locator('[data-lan-codes]')).toContainText('12345678');
   await page.locator('[data-lan-select]').click(); await page.locator('[data-lan-code]').fill('123456'); await page.locator('[data-lan-pair]').click();
   await expect(page.locator('[data-lan-message]')).toContainText('配对成功');
   expect(await page.evaluate(() => window.__lanCalls.find(c => c.name === 'lan_pair').mode)).toBe('dynamic');
   await expect(page.locator('[data-lan-code]')).toHaveValue(''); await expect(page.locator('[data-lan-peers]')).toContainText('对方设备');
   await page.locator('[data-lan-revoke]').click(); await expect(page.locator('[data-lan-peers]')).toContainText('暂无');
-  await page.locator('[data-lan-enabled]').uncheck(); await page.locator('[data-lan-save]').click();
-  await expect(page.locator('[data-lan-status]')).toHaveText('已关闭'); expect(await page.evaluate(() => window.__saved.lan.enabled)).toBe(false);
+  await page.locator('[data-lan-enabled]').click(); await page.locator('[data-lan-save]').click();
+  await expect(page.locator('[data-lan-status]')).toHaveText('已关闭');
+  await expect(page.locator('[data-lan-active-panel]')).toBeHidden();
+  expect(await page.evaluate(() => window.__saved.lan.enabled)).toBe(false);
 });
 test('LAN wrong code is visible and fixed code uses its own pairing mode', async ({ page }) => {
-  await boot(page); await page.locator('[data-lan-enabled]').check(); await page.locator('[data-lan-save]').click();
+  await boot(page); await page.locator('[data-lan-enabled]').click(); await page.locator('[data-lan-save]').click();
   await page.locator('[data-lan-select]').click(); await page.locator('[data-lan-code]').fill('00000000'); await page.locator('[data-lan-pair]').click();
   await expect(page.locator('[data-lan-message]')).toContainText('认证失败');
   await page.locator('[data-lan-code]').fill('12345678'); await page.locator('[data-lan-pair]').click(); await expect(page.locator('[data-lan-message]')).toContainText('配对成功');
@@ -58,7 +63,7 @@ test('LAN defaults to the computer name and uses it when the name is cleared', a
   await boot(page);
   await expect(page.locator('[data-lan-name]')).toHaveValue('Office Mac mini');
   await page.locator('[data-lan-name]').fill('');
-  await page.locator('[data-lan-enabled]').check();
+  await page.locator('[data-lan-enabled]').click();
   await page.locator('[data-lan-save]').click();
   await expect(page.locator('[data-lan-status]')).toContainText('已开启');
   expect(await page.evaluate(() => window.__saved.lan.name)).toBe('Office Mac mini');
@@ -66,7 +71,7 @@ test('LAN defaults to the computer name and uses it when the name is cleared', a
 });
 
 test('native change events coalesce into one immediate pull', async ({ page }) => {
-  await boot(page); await page.locator('[data-lan-enabled]').check(); await page.locator('[data-lan-save]').click();
+  await boot(page); await page.locator('[data-lan-enabled]').click(); await page.locator('[data-lan-save]').click();
   await expect.poll(() => page.evaluate(() => window.__lanCalls.filter(c => c.name === 'lan_pull').length)).toBe(1);
   await page.evaluate(() => { for (let i = 0; i < 20; i++) window.__lanWake(); });
   await expect.poll(() => page.evaluate(() => window.__lanCalls.filter(c => c.name === 'lan_pull').length)).toBe(2);
@@ -74,15 +79,16 @@ test('native change events coalesce into one immediate pull', async ({ page }) =
 
 test('Iroh cross-network sync supports default public relay and custom self-hosted relay', async ({ page }) => {
   await boot(page);
-  await page.locator('[data-lan-enabled]').check();
+  await page.locator('[data-lan-enabled]').click();
   await page.locator('[data-lan-save]').click();
-  await expect(page.locator('[data-lan-status]')).toContainText('Iroh 跨网（公共中继）');
+  await expect(page.locator('[data-lan-status]')).toContainText('跨网（公共中继）');
   await expect(page.locator('[data-lan-iroh-addr]')).toContainText('?relay=https://sg-relay.iroh.network');
   await expect(page.locator('[data-lan-copy-iroh]')).toBeVisible();
 
+  await page.locator('.sync-advanced summary').click();
   await page.locator('[data-lan-relay]').fill('https://relay.example.com');
   await page.locator('[data-lan-save]').click();
-  await expect(page.locator('[data-lan-status]')).toContainText('Iroh 跨网（自建中继）');
+  await expect(page.locator('[data-lan-status]')).toContainText('跨网（自建中继）');
   await expect(page.locator('[data-lan-iroh-addr]')).toContainText('?relay=https://relay.example.com');
   expect(await page.evaluate(() => window.__saved.lan)).toMatchObject({
     enabled: true,

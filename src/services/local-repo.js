@@ -22,6 +22,16 @@ export function stripLegacySurfaceSettings(doc) {
   return removed;
 }
 
+/**
+ * @param {{
+ *   getInvoke: () => any,
+ *   native?: boolean,
+ *   getDoc: () => any,
+ *   setDoc: (next: any) => void,
+ *   onMergedRefresh?: (notify?: boolean) => any,
+ *   onError?: (err: any) => void,
+ * }} opts
+ */
 export function createLocalRepo({
   getInvoke,
   native = false,

@@ -58,7 +58,7 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
             : error || (
               result?.version
                 ? `发现新版本 ${result.version}`
-                : result ? '暂无更新' : '启动时及每 6 小时自动检查'
+                : result ? '已是最新版本' : '点击检查最新版本'
             );
       }
 
@@ -191,10 +191,9 @@ export function createUpdateChecker({ invoke, listen, openExternal, notice }) {
 
   function mount(panel) {
     panel.innerHTML = `<h3>应用更新</h3>
-      <div class="set-row"><span>当前安装版本</span><span data-installed-version class="update-version"></span></div>
+      <div class="set-row"><span>当前版本</span><span data-installed-version class="update-version"></span></div>
       <p data-update-status role="status" class="update-status"></p>
       <div class="update-progress" data-update-progress hidden><div class="update-progress-bar" data-update-progress-bar></div></div>
-      <p class="sync-help">更新来源：pisceskkk/floating-todo Releases</p>
       <div class="set-row update-actions">
         <button type="button" class="data-btn update-install-btn" data-update-install hidden>立即更新</button>
         <button type="button" class="data-btn" data-update-check>检查更新</button>

@@ -37,12 +37,11 @@ function server() {
     dropNextUpload: false,
     failStorage: false,
     bridge() {
-      const remote = this;
       let local = null;
       return async (name, args = {}) => {
         if (name === 'storage_load') return local;
         if (name === 'storage_save') {
-          if (remote.failStorage) throw new Error('disk full');
+          if (this.failStorage) throw new Error('disk full');
           local = args.json;
           return;
         }
@@ -57,8 +56,8 @@ function server() {
         if (method === 'PUT') {
           if (files.has(path)) return { status: 412 };
           files.set(path, body);
-          if (remote.dropNextUpload && path.includes('/changes/')) {
-            remote.dropNextUpload = false;
+          if (this.dropNextUpload && path.includes('/changes/')) {
+            this.dropNextUpload = false;
             throw new Error('connection lost after server commit');
           }
           return { status: 201 };

@@ -85,8 +85,8 @@ test('iOS keyboard lifts only the main composer without pushing up the rest of t
     Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
     window.__setMockVisualViewport = (next) => {
       Object.assign(state, next);
-      listeners.resize.forEach(fn => fn());
-      listeners.scroll.forEach(fn => fn());
+      for (const fn of listeners.resize) fn();
+      for (const fn of listeners.scroll) fn();
     };
   });
 

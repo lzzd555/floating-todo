@@ -67,7 +67,7 @@ try {
   logs.push(error.stack || String(error));
   if (page) {
     await page.screenshot({ path: join(output, 'failure.png'), omitBackground: true }).catch(() => {});
-    logs.push(await page.evaluate(() => JSON.stringify({ mode: document.documentElement.dataset.windowMode, width: innerWidth, height: innerHeight, text: document.body.innerText })).catch(() => 'Page unavailable'));
+    logs.push(await page.evaluate(() => JSON.stringify({ mode: document.documentElement.dataset.windowMode, width: innerWidth, height: innerHeight, text: document.body.textContent })).catch(() => 'Page unavailable'));
   }
   throw error;
 } finally {

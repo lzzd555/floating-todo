@@ -32,7 +32,7 @@ export function setupShortcutsAndDeepLinks({
     render();
     setTimeout(() => {
       const mi = doc.getElementById('main-input');
-      if (mi) {
+      if (mi instanceof HTMLInputElement) {
         mi.focus({ preventScroll: true });
         mi.select();
       }

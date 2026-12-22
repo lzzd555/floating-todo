@@ -127,10 +127,10 @@ const dragSort = createDragSortController({
   },
   onAfterRender: (id, scrollTop) => {
     render();
-    const row = [...app.querySelectorAll('[data-row]')].find((el) => el.dataset.row === id);
+    const row = [...app.querySelectorAll('[data-row]')].find((el) => /** @type {HTMLElement} */ (el).dataset.row === id);
     if (row) {
       if (scrollTop !== null) row.parentElement.scrollTop = scrollTop;
-      row.querySelector('.drag-handle')?.focus({ preventScroll: true });
+      /** @type {HTMLElement | null} */ (row.querySelector('.drag-handle'))?.focus({ preventScroll: true });
     }
   },
 });
@@ -153,14 +153,14 @@ function onDragStart(e) {
 function restoreFocus(restoreInput) {
   if (restoreInput && !store.focusMain && !store.focusRecur) {
     const field = document.getElementById(restoreInput.id);
-    if (field && document.activeElement !== field) {
+    if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && document.activeElement !== field) {
       field.focus({ preventScroll: true });
       if (restoreInput.start != null) field.setSelectionRange(restoreInput.start, restoreInput.end);
     }
   }
   if (store.focusMain) {
     const mi = document.getElementById('main-input');
-    if (mi) { mi.focus({ preventScroll: true }); mi.setSelectionRange(mi.value.length, mi.value.length); }
+    if (mi instanceof HTMLInputElement) { mi.focus({ preventScroll: true }); mi.setSelectionRange(mi.value.length, mi.value.length); }
     store.focusMain = false;
   }
   if (store.focusRecur) {
@@ -173,9 +173,11 @@ function render() {
   if (classificationUI.isComposing()) return;
   dragSort.cancel();
   const oldInput = document.activeElement;
-  const restoreInput = oldInput?.matches?.('#main-input, #quick-input, #recur-input, #memo-input')
-    ? { id: oldInput.id, start: oldInput.selectionStart, end: oldInput.selectionEnd }
-    : null;
+  const restoreInput =
+    (oldInput instanceof HTMLInputElement || oldInput instanceof HTMLTextAreaElement) &&
+    oldInput.matches('#main-input, #quick-input, #recur-input, #memo-input')
+      ? { id: oldInput.id, start: oldInput.selectionStart, end: oldInput.selectionEnd }
+      : null;
 
   store.rollOverIfNeeded();
   chromeUI.applyWindowChrome();
@@ -202,7 +204,7 @@ function render() {
     classificationUI.afterRender();
     if (windowUI.mode === 'quick' && restoreInput?.id === 'quick-input') {
       const field = document.getElementById('quick-input');
-      if (field) {
+      if (field instanceof HTMLInputElement) {
         field.focus();
         if (restoreInput.start != null) field.setSelectionRange(restoreInput.start, restoreInput.end);
       }
@@ -229,12 +231,12 @@ async function collapseWindow() {
   const listEl = app.querySelector('.list');
   if (listEl) store.listScrollTop = listEl.scrollTop;
   closeMenu(); classificationUI.closeAutocomplete(); clearToast();
-  if (await windowUI.setMode('mini')) app.querySelector('.mini-count')?.focus({ preventScroll: true });
+  if (await windowUI.setMode('mini')) /** @type {HTMLElement | null} */ (app.querySelector('.mini-count'))?.focus({ preventScroll: true });
 }
 async function expandWindow() {
   if (platform.isMobile) return;
   classificationUI.closeAutocomplete();
-  if (await windowUI.setMode('panel')) app.querySelector('[data-act="collapse"]')?.focus({ preventScroll: true });
+  if (await windowUI.setMode('panel')) /** @type {HTMLElement | null} */ (app.querySelector('[data-act="collapse"]'))?.focus({ preventScroll: true });
 }
 async function openQuickCapture() {
   if (platform.isMobile) return;
@@ -245,12 +247,12 @@ async function openQuickCapture() {
 async function closeQuickCapture() {
   if (platform.isMobile) return;
   classificationUI.closeAutocomplete();
-  if (await windowUI.setMode('mini')) app.querySelector('.mini-add')?.focus({ preventScroll: true });
+  if (await windowUI.setMode('mini')) /** @type {HTMLElement | null} */ (app.querySelector('.mini-add'))?.focus({ preventScroll: true });
 }
 async function toggleRecentTasks() {
   if (platform.isMobile) return;
   const next = windowUI.mode === 'stack' ? 'tasks' : windowUI.mode === 'tasks' ? 'mini' : 'stack';
-  if (await windowUI.setMode(next)) app.querySelector('.mini-peek')?.focus({ preventScroll: true });
+  if (await windowUI.setMode(next)) /** @type {HTMLElement | null} */ (app.querySelector('.mini-peek'))?.focus({ preventScroll: true });
 }
 
 function openSettings() {
@@ -273,13 +275,15 @@ bindPanelEvents({
 if (!platform.isMobile) {
   document.querySelectorAll('.resize').forEach((h) => {
     h.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || windowUI.floating || windowUI.transitioning) return;
-      e.preventDefault();
-      bridge.startResizeDragging(h.dataset.dir);
+      const me = /** @type {MouseEvent} */ (e);
+      if (me.button !== 0 || windowUI.floating || windowUI.transitioning) return;
+      me.preventDefault();
+      bridge.startResizeDragging(/** @type {HTMLElement} */ (h).dataset.dir);
     });
   });
   document.addEventListener('pointerdown', (event) => {
-    if (windowUI.mode === 'quick' && !event.target.closest('.quick-capture, .mini-bar, .category-suggestions')) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (windowUI.mode === 'quick' && !target?.closest('.quick-capture, .mini-bar, .category-suggestions')) {
       closeQuickCapture();
     }
   });

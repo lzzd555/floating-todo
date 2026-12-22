@@ -217,9 +217,11 @@ function viewEntities(view) {
     for (const entry of view[kind]) put(kind, entry.id, { id: entry.id, name: entry.name, color: entry.color });
   }
   const base = isoDate(view.lastActiveDate);
-  DAY_KEYS.forEach((day, offset) =>
-    view.itemsByDay[day].forEach((task) => put('task', task.id, taskPayload(task, 'one_off', shiftDate(base, offset)))),
-  );
+  DAY_KEYS.forEach((day, offset) => {
+    for (const task of view.itemsByDay[day]) {
+      put('task', task.id, taskPayload(task, 'one_off', shiftDate(base, offset)));
+    }
+  });
   for (const task of view.recurringItems) {
     put('task', task.id, taskPayload(task, 'daily', null));
     put('completion', `${task.id}/${base}`, { taskId: task.id, date: base, completed: !!task.completed });
@@ -278,7 +280,7 @@ export function setTaskOrder(doc, ids, movedId) {
     (id, i) => i > 0 && (id === movedId ? value : pos(id)) <= (ids[i - 1] === movedId ? value : pos(ids[i - 1])),
   );
   if (misordered || (left !== null && value <= left) || (right !== null && value >= right)) {
-    ids.forEach((id, i) => writeRevision(doc, 'order', id, { position: i }));
+    ids.forEach((id, i) => { writeRevision(doc, 'order', id, { position: i }); });
   } else {
     writeRevision(doc, 'order', movedId, { position: value });
   }

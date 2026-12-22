@@ -114,15 +114,6 @@
   margin-bottom: 6px;
 }
 
-.settings-tips {
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-  line-height: 1.62;
-  padding: 9px 10px;
-  border-radius: var(--radius-control);
-  background: rgba(var(--segment-bg), var(--segment-alpha));
-}
-
 .set-row {
   display: flex;
   align-items: center;
@@ -270,6 +261,44 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+
+.category-create {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: var(--radius-card);
+  background: rgba(var(--control-bg), var(--control-alpha));
+  border: var(--hairline) solid var(--control-stroke);
+}
+
+.category-create-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.category-create-input::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.78;
+}
+
+.category-create-btn {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent-text);
+  background: rgba(var(--accent-rgb), 0.12);
+  border-color: rgba(var(--accent-rgb), 0.24);
 }
 
 .category-option {
@@ -644,6 +673,47 @@
   font-size: var(--fs-xs);
   color: var(--text-secondary);
   line-height: 1.58;
+}
+
+.sync-banner {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--warning-text);
+  background: rgba(var(--warning-rgb), 0.12);
+  border: var(--hairline) solid rgba(var(--warning-rgb), 0.28);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  line-height: 1.45;
+}
+
+.sync-advanced {
+  border: var(--hairline) solid var(--divider);
+  border-radius: var(--radius-control);
+  padding: 7px 9px;
+  background: rgba(var(--segment-bg), calc(var(--segment-alpha) * 0.7));
+}
+
+.sync-advanced summary {
+  cursor: pointer;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  list-style: none;
+}
+
+.sync-advanced[open] summary {
+  margin-bottom: 8px;
+  color: var(--text);
+}
+
+.lan-active-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lan-active-panel[hidden] {
+  display: none;
 }
 
 .sync-status,

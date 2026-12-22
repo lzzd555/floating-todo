@@ -97,7 +97,7 @@ test('createPlatformProfile returns accurate visualStyle, capabilities, and inte
 test('applyPlatformClasses writes data-platform-style alongside legacy platform classes', () => {
   const classes = new Set();
   const root = {
-    classList: { add: (...names) => names.forEach((n) => classes.add(n)) },
+    classList: { add: (...names) => { for (const n of names) classes.add(n); } },
     dataset: {},
   };
   applyPlatformClasses(detectPlatform({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }), root);

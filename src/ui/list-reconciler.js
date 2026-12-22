@@ -48,10 +48,15 @@ export function reconcileKeyedRows(container, nextRows, { anchorBefore = null } 
 
 function patchHeader(curHeader, nextHeader) {
   if (!curHeader || !nextHeader) return;
+  const curTitles = curHeader.querySelector('.titles');
   const curSub = curHeader.querySelector('.titles p');
   const nextSub = nextHeader.querySelector('.titles p');
-  if (curSub && nextSub && curSub.textContent !== nextSub.textContent) {
-    curSub.textContent = nextSub.textContent;
+  if (curSub && nextSub) {
+    if (curSub.textContent !== nextSub.textContent) curSub.textContent = nextSub.textContent;
+  } else if (!curSub && nextSub && curTitles) {
+    curTitles.appendChild(nextSub);
+  } else if (curSub && !nextSub) {
+    curSub.remove();
   }
   const curPill = curHeader.querySelector('.count-pill');
   const nextPill = nextHeader.querySelector('.count-pill');
@@ -129,7 +134,7 @@ function patchComposerPreservingInput(curComposer, nextComposer, doc) {
   }
 }
 
-function patchRecurring(app, curRecur, nextRecur, afterNode, doc) {
+function patchRecurring(curRecur, nextRecur, afterNode, doc) {
   if (!curRecur && !nextRecur) return;
   if (!curRecur && nextRecur) {
     afterNode?.after(nextRecur);
@@ -167,7 +172,7 @@ function patchRecurring(app, curRecur, nextRecur, afterNode, doc) {
   reconcileKeyedRows(curRecur, nextRows, { anchorBefore });
 }
 
-function patchMemo(app, curMemo, nextMemo, afterNode, doc) {
+function patchMemo(curMemo, nextMemo, afterNode, doc) {
   if (!curMemo && !nextMemo) return;
   if (!curMemo && nextMemo) {
     afterNode?.after(nextMemo);
@@ -195,7 +200,7 @@ function patchMemo(app, curMemo, nextMemo, afterNode, doc) {
   }
 }
 
-export function reconcilePanel(app, html, { compact, onHeaderMousedown = null, doc = document } = {}) {
+export function reconcilePanel(app, html, { compact = false, onHeaderMousedown = null, doc = document } = {}) {
   const canPatch =
     app.dataset.renderMode === 'panel' &&
     app.dataset.compact === String(Boolean(compact)) &&
@@ -221,7 +226,7 @@ export function reconcilePanel(app, html, { compact, onHeaderMousedown = null, d
     if (curTop && nextTop) {
       patchFilterBar(curTop, curTop.querySelector('.filter-bar'), nextTop.querySelector('.filter-bar'), null);
     }
-    patchRecurring(app, app.querySelector(':scope > .recurring'), next.querySelector('.recurring'), curTop, doc);
+    patchRecurring(app.querySelector(':scope > .recurring'), next.querySelector('.recurring'), curTop, doc);
     const curSlot = app.querySelector(':scope > .list, :scope > .empty');
     const nextSlot = next.querySelector('.list, .empty');
     if (curSlot && nextSlot) {
@@ -245,7 +250,7 @@ export function reconcilePanel(app, html, { compact, onHeaderMousedown = null, d
   patchFilterBar(app, app.querySelector(':scope > .filter-bar'), next.querySelector('.filter-bar'), curPicker);
   const afterFilter = app.querySelector(':scope > .filter-bar') || curPicker;
 
-  patchRecurring(app, app.querySelector(':scope > .recurring'), next.querySelector('.recurring'), afterFilter, doc);
+  patchRecurring(app.querySelector(':scope > .recurring'), next.querySelector('.recurring'), afterFilter, doc);
 
   const curSlot = app.querySelector(':scope > .list, :scope > .empty');
   const nextSlot = next.querySelector('.list, .empty');
@@ -277,7 +282,7 @@ export function reconcilePanel(app, html, { compact, onHeaderMousedown = null, d
     curComposer?.nextElementSibling?.classList.contains('classification-preview')
       ? curComposer.nextElementSibling
       : curComposer;
-  patchMemo(app, app.querySelector(':scope > .memo'), next.querySelector('.memo'), afterComposer, doc);
+  patchMemo(app.querySelector(':scope > .memo'), next.querySelector('.memo'), afterComposer, doc);
 
   return { fullRender: false };
 }

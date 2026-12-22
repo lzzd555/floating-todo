@@ -49,7 +49,7 @@ function mountAnchoredMenu({ anchorEl, itemsHtml, onAction }) {
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
 
-  const menuItems = () => [...menu.querySelectorAll('[role="menuitem"]')].filter((el) => !el.disabled);
+  const menuItems = () => /** @type {HTMLButtonElement[]} */ ([...menu.querySelectorAll('[role="menuitem"]')]).filter((el) => !el.disabled);
   menuItems()[0]?.focus({ preventScroll: true });
 
   const onKeydown = (e) => {
@@ -62,7 +62,7 @@ function mountAnchoredMenu({ anchorEl, itemsHtml, onAction }) {
     }
     const items = menuItems();
     if (!items.length) return;
-    const current = items.indexOf(document.activeElement);
+    const current = items.indexOf(/** @type {HTMLButtonElement} */ (document.activeElement));
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -88,7 +88,8 @@ function mountAnchoredMenu({ anchorEl, itemsHtml, onAction }) {
   activeMenuCleanup = () => document.removeEventListener('keydown', onKeydown, true);
 
   menu.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-m]');
+    const target = e.target instanceof Element ? e.target : null;
+    const b = /** @type {HTMLElement | null} */ (target?.closest('[data-m]'));
     if (!b) return;
     const action = b.dataset.m;
     closeMenu({ restoreFocus: false });
@@ -153,8 +154,8 @@ export function openDetailEditor({ day, task, classificationUI, onSave }) {
     autoFocus: false,
   });
 
-  const timeInput = overlay.querySelector('#de-time');
-  const clearTimeBtn = overlay.querySelector('[data-de="clear-time"]');
+  const timeInput = /** @type {HTMLInputElement | null} */ (overlay.querySelector('#de-time'));
+  const clearTimeBtn = /** @type {HTMLButtonElement | null} */ (overlay.querySelector('[data-de="clear-time"]'));
   const syncClearTimeBtn = () => {
     const empty = !timeInput?.value;
     if (clearTimeBtn) {
@@ -166,24 +167,27 @@ export function openDetailEditor({ day, task, classificationUI, onSave }) {
   timeInput?.addEventListener('change', syncClearTimeBtn);
 
   overlay.addEventListener('click', (e) => {
-    if (e.target.closest('[data-de="clear-time"]')) {
+    const target = e.target instanceof Element ? e.target : null;
+    if (target?.closest('[data-de="clear-time"]')) {
       if (timeInput) timeInput.value = '';
       syncClearTimeBtn();
       return;
     }
-    const b = e.target.closest('[data-de="save"]');
+    const b = target?.closest('[data-de="save"]');
     if (!b) return;
-    const title = overlay.querySelector('#de-title').value;
+    const titleEl = /** @type {HTMLInputElement | null} */ (overlay.querySelector('#de-title'));
+    const detailEl = /** @type {HTMLTextAreaElement | null} */ (overlay.querySelector('#de-detail'));
+    const title = titleEl?.value || '';
     if (!title.trim()) {
       overlay.querySelector('[data-de-error]').textContent = '请填写任务标题';
-      overlay.querySelector('#de-title')?.focus();
+      titleEl?.focus();
       return;
     }
-    const detail = overlay.querySelector('#de-detail').value;
+    const detail = detailEl?.value || '';
     const time = timeInput?.value?.trim() || null;
     const metadata = classificationUI.readMetadata(overlay);
     close();
     onSave({ title, detail, time, metadata });
   });
-  overlay.querySelector('#de-title')?.focus();
+  /** @type {HTMLInputElement | null} */ (overlay.querySelector('#de-title'))?.focus();
 }

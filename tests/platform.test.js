@@ -47,7 +47,7 @@ test('detectPlatform identifies macOS, Windows, Android, iOS, iPadOS desktop-UA,
 
 test('applyPlatformClasses applies platform-mobile and platform-<os> classes', () => {
   const classes = new Set();
-  const fakeRoot = { classList: { add: (...names) => names.forEach((n) => classes.add(n)) } };
+  const fakeRoot = { classList: { add: (...names) => { for (const n of names) classes.add(n); } } };
   applyPlatformClasses(detectPlatform({ userAgent: 'Mozilla/5.0 (Linux; Android 15)' }), fakeRoot);
   assert.deepEqual([...classes].sort(), ['platform-android', 'platform-mobile']);
 

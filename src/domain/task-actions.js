@@ -94,6 +94,12 @@ export function deleteTask(state, id, day) {
   return state.itemsByDay[day].length !== before;
 }
 
+/**
+ * @param {any} state
+ * @param {string} id
+ * @param {string} day
+ * @param {{ title?: string, detail?: string, time?: string | null, classification?: { projectId?: string | null, tagIds?: string[] } }} [changes]
+ */
 export function updateTask(state, id, day, { title, detail, time, classification } = {}) {
   const arr = state.itemsByDay[day];
   if (!arr) return null;
@@ -127,6 +133,11 @@ export function moveTask(state, id, from, to, todayIso) {
   return item;
 }
 
+/**
+ * @param {any} state
+ * @param {string} day
+ * @param {(entry: any) => boolean} [predicate]
+ */
 export function clearCompletedTasks(state, day, predicate = () => true) {
   const arr = state.itemsByDay[day];
   if (!arr) return 0;
@@ -257,6 +268,11 @@ export function captureRecurringDeleteSnapshot(state, id) {
   };
 }
 
+/**
+ * @param {any} state
+ * @param {string} day
+ * @param {(entry: any) => boolean} [predicate]
+ */
 export function captureClearCompletedSnapshot(state, day, predicate = () => true) {
   const arr = state.itemsByDay[day];
   if (!arr) return null;

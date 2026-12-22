@@ -1,5 +1,5 @@
 /* Classification filter bar, row metadata pills, and project/tag management sheets. */
-import { PALETTE, updateCategory, categoryCount, removeCategory, matchesFilters } from '../domain/classification.js';
+import { PALETTE, createCategory, updateCategory, categoryCount, removeCategory, matchesFilters } from '../domain/classification.js';
 import { esc, hexToRgb } from '../shared.js';
 import { openModal } from './modal.js';
 import { showToast, clearToast } from './toast.js';
@@ -92,12 +92,13 @@ export function createClassificationUI({ getState, save, render, openSettings })
       : `<p class="category-hint">显示匹配任一所选标签的任务</p><button type="button" class="link-btn" data-filter-all>全部标签</button><div class="category-options">${state.tags.map((t) => `<label class="category-option"><input type="checkbox" value="${esc(t.id)}" ${filters.tags.includes(t.id) ? 'checked' : ''}>${dot(t.color)}<span>${esc(t.name)}</span></label>`).join('') || '<p class="category-hint">在任务中输入 #标签名 即可创建</p>'}</div><button type="button" class="data-btn" data-panel="close">完成</button>`;
     const { overlay, close } = modal('筛选' + label(kind), body);
     overlay.addEventListener('click', (e) => {
-      const project = e.target.closest('[data-filter-project]');
+      const target = e.target instanceof Element ? e.target : null;
+      const project = /** @type {HTMLElement | null} */ (target?.closest('[data-filter-project]'));
       if (project) { filters.project = project.dataset.filterProject; close(); render(); return; }
-      if (e.target.closest('[data-filter-all]')) { filters.tags = []; close(); render(); }
+      if (target?.closest('[data-filter-all]')) { filters.tags = []; close(); render(); }
     });
     overlay.addEventListener('change', () => {
-      filters.tags = [...overlay.querySelectorAll('input:checked')].map((el) => el.value);
+      filters.tags = [...overlay.querySelectorAll('input:checked')].map((el) => /** @type {HTMLInputElement} */ (el).value);
       render();
     });
   }
@@ -116,7 +117,7 @@ export function createClassificationUI({ getState, save, render, openSettings })
 
   function openTaskCategories(task) {
     const { overlay, close } = modal('任务分类', `<p class="category-hint">${esc(task.title)}</p>${metadataFields(task)}<button type="button" class="data-btn" data-save-metadata>保存</button>`);
-    overlay.querySelector('[data-save-metadata]').onclick = () => {
+    /** @type {HTMLButtonElement} */ (overlay.querySelector('[data-save-metadata]')).onclick = () => {
       Object.assign(task, readMetadata(overlay));
       save();
       close();
@@ -127,42 +128,67 @@ export function createClassificationUI({ getState, save, render, openSettings })
 
   function openManager(kind = 'projects', returnToSettings = openSettings) {
     const state = getState();
+    const nextColor = PALETTE[(state.colorCounters?.[kind] || 0) % PALETTE.length];
     const body = `<div class="seg-control" aria-label="分类类型"><button type="button" data-kind="projects" class="${kind === 'projects' ? 'on' : ''}">项目</button><button type="button" data-kind="tags" class="${kind === 'tags' ? 'on' : ''}">标签</button></div>
-      <p class="category-hint">${kind === 'projects' ? '项目颜色用于任务底色' : '标签颜色用于任务圆球'} · 修改后自动保存</p>
-      <div class="category-list">${state[kind].map((entry) => `<div class="category-entry" data-entry="${esc(entry.id)}"><div class="category-entry-main"><label class="category-color" title="修改颜色"><span class="sr-only">${esc(entry.name)}的颜色</span><input type="color" value="${entry.color}" data-entry-color></label><input class="category-name" aria-label="${label(kind)}名称" value="${esc(entry.name)}" data-entry-name><button type="button" class="icon-btn" data-entry-delete title="删除${label(kind)}" aria-label="删除${esc(entry.name)}">×</button></div><div class="category-entry-bottom"><span>${categoryCount(state, kind, entry.id)} 个任务</span><div class="category-palette">${PALETTE.map((color) => `<button type="button" style="--category-color:${color}" class="palette-swatch" data-palette="${color}" aria-label="使用颜色 ${color}" title="${color}"></button>`).join('')}</div></div></div>`).join('') || `<div class="category-empty">还没有${label(kind)}<p>添加任务时输入 ${kind === 'projects' ? '+' : '#'}名称 即可创建</p></div>`}</div>`;
+      <div class="category-create">
+        <label class="category-color" title="选择颜色"><span class="sr-only">新${label(kind)}颜色</span><input type="color" value="${nextColor}" data-entry-create-color></label>
+        <input class="category-create-input" placeholder="新建${label(kind)}名称" aria-label="新建${label(kind)}名称" data-entry-create-name>
+        <button type="button" class="data-btn category-create-btn" data-entry-create-btn>+ 新建</button>
+      </div>
+      <div class="category-list">${state[kind].map((entry) => `<div class="category-entry" data-entry="${esc(entry.id)}"><div class="category-entry-main"><label class="category-color" title="修改颜色"><span class="sr-only">${esc(entry.name)}的颜色</span><input type="color" value="${entry.color}" data-entry-color></label><input class="category-name" aria-label="${label(kind)}名称" value="${esc(entry.name)}" data-entry-name><button type="button" class="icon-btn" data-entry-delete title="删除${label(kind)}" aria-label="删除${esc(entry.name)}">×</button></div><div class="category-entry-bottom"><span>${categoryCount(state, kind, entry.id)} 个任务</span><div class="category-palette">${PALETTE.map((color) => `<button type="button" style="--category-color:${color}" class="palette-swatch" data-palette="${color}" aria-label="使用颜色 ${color}" title="${color}"></button>`).join('')}</div></div></div>`).join('') || `<div class="category-empty">暂无${label(kind)}</div>`}</div>`;
     const { overlay } = modal('项目与标签', body, returnToSettings);
     const error = overlay.querySelector('.category-error');
+    const createEntry = () => {
+      const nameInput = /** @type {HTMLInputElement | null} */ (overlay.querySelector('[data-entry-create-name]'));
+      const colorInput = /** @type {HTMLInputElement | null} */ (overlay.querySelector('[data-entry-create-color]'));
+      try {
+        createCategory(getState(), kind, nameInput?.value || '', colorInput?.value || null);
+        save();
+        render();
+        openManager(kind, returnToSettings);
+      } catch (e) {
+        error.textContent = e.message;
+        nameInput?.focus();
+      }
+    };
     const change = (id, values) => {
       try { updateCategory(getState(), kind, id, values); save(); render(); error.textContent = ''; return true; }
       catch (e) { error.textContent = e.message; return false; }
     };
     overlay.addEventListener('change', (e) => {
-      const row = e.target.closest('[data-entry]');
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      const row = /** @type {HTMLElement | null} */ (target.closest('[data-entry]'));
       if (!row) return;
-      if (e.target.matches('[data-entry-name]')) {
-        const ok = change(row.dataset.entry, { name: e.target.value });
+      if (target.matches('[data-entry-name]')) {
+        const ok = change(row.dataset.entry, { name: target.value });
         if (ok) {
           const updated = getState()[kind].find((t) => t.id === row.dataset.entry);
-          if (updated) e.target.value = updated.name;
-          e.target.removeAttribute('aria-invalid');
-        } else e.target.setAttribute('aria-invalid', 'true');
+          if (updated) target.value = updated.name;
+          target.removeAttribute('aria-invalid');
+        } else target.setAttribute('aria-invalid', 'true');
       }
-      if (e.target.matches('[data-entry-color]')) change(row.dataset.entry, { color: e.target.value });
+      if (target.matches('[data-entry-color]')) change(row.dataset.entry, { color: target.value });
     });
     overlay.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && e.target.matches('[data-entry-name]') && !e.isComposing) { e.preventDefault(); e.target.blur(); }
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      if (e.key === 'Enter' && target.matches('[data-entry-create-name]') && !e.isComposing) { e.preventDefault(); createEntry(); return; }
+      if (e.key === 'Enter' && target.matches('[data-entry-name]') && !e.isComposing) { e.preventDefault(); target.blur(); }
     });
     overlay.addEventListener('click', (e) => {
-      const tab = e.target.closest('[data-kind]');
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[data-entry-create-btn]')) { createEntry(); return; }
+      const tab = /** @type {HTMLElement | null} */ (target?.closest('[data-kind]'));
       if (tab) { openManager(tab.dataset.kind, returnToSettings); return; }
-      const row = e.target.closest('[data-entry]');
+      const row = /** @type {HTMLElement | null} */ (target?.closest('[data-entry]'));
       if (!row) return;
-      const swatch = e.target.closest('[data-palette]');
+      const swatch = /** @type {HTMLElement | null} */ (target?.closest('[data-palette]'));
       if (swatch && change(row.dataset.entry, { color: swatch.dataset.palette })) {
-        const colorInput = row.querySelector('[data-entry-color]');
+        const colorInput = /** @type {HTMLInputElement | null} */ (row.querySelector('[data-entry-color]'));
         if (colorInput) colorInput.value = swatch.dataset.palette;
       }
-      if (e.target.closest('[data-entry-delete]')) {
+      if (target?.closest('[data-entry-delete]')) {
         const id = row.dataset.entry;
         const entry = getState()[kind].find((p) => p.id === id);
         if (!entry) { openManager(kind, returnToSettings); return; }
@@ -178,7 +204,8 @@ export function createClassificationUI({ getState, save, render, openSettings })
         else {
           const { overlay: confirmOverlay } = modal('删除项目', `<p class="category-hint">「${esc(entry.name)}」关联 ${count} 个任务，包含所有日期和每天常驻任务。</p><button type="button" class="data-btn" data-delete="keep">保留任务，仅删除项目</button><button type="button" class="data-btn danger" data-delete="tasks">同时删除 ${count} 个任务</button><button type="button" class="data-btn" data-delete="cancel">取消</button>`);
           confirmOverlay.addEventListener('click', (ev) => {
-            const button = ev.target.closest('[data-delete]');
+            const evTarget = ev.target instanceof Element ? ev.target : null;
+            const button = /** @type {HTMLElement | null} */ (evTarget?.closest('[data-delete]'));
             if (!button) return;
             if (button.dataset.delete === 'cancel') openManager(kind, returnToSettings);
             else finish(button.dataset.delete === 'tasks');
@@ -189,7 +216,8 @@ export function createClassificationUI({ getState, save, render, openSettings })
   }
 
   const onDocClick = (e) => {
-    const button = e.target.closest('[data-class-ui]');
+    const target = e.target instanceof Element ? e.target : null;
+    const button = /** @type {HTMLElement | null} */ (target?.closest('[data-class-ui]'));
     if (button) {
       const action = button.dataset.classUi;
       if (action === 'clear') { clearFilters(); clearToast(); }

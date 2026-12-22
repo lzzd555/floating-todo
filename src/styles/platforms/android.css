@@ -76,8 +76,7 @@ html[data-platform-style="android-material"] .filter-chip {
   border-radius: var(--radius-pill);
 }
 
-html[data-platform-style="android-material"] .switch,
-html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch {
+html[data-platform-style="android-material"] .switch {
   width: 46px;
   height: 26px;
   border: 2px solid var(--text-secondary);
@@ -85,14 +84,12 @@ html[data-platform-style="android-material"] input[type="checkbox"].toggle-switc
   box-shadow: none;
 }
 
-html[data-platform-style="android-material"] .switch.on,
-html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch:checked {
+html[data-platform-style="android-material"] .switch.on {
   border-color: var(--accent);
   background: var(--accent);
 }
 
-html[data-platform-style="android-material"] .switch::after,
-html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch::after {
+html[data-platform-style="android-material"] .switch::after {
   width: 14px;
   height: 14px;
   top: 4px;
@@ -101,8 +98,7 @@ html[data-platform-style="android-material"] input[type="checkbox"].toggle-switc
   box-shadow: none;
 }
 
-html[data-platform-style="android-material"] .switch.on::after,
-html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch:checked::after {
+html[data-platform-style="android-material"] .switch.on::after {
   width: 18px;
   height: 18px;
   top: 2px;

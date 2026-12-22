@@ -19,6 +19,17 @@ import {
 const DEFAULT_FOCUS_SYNC_COOLDOWN_MS = 30000;
 
 export class SyncStore {
+  /**
+   * @param {{
+   *   invoke?: any,
+   *   native?: boolean,
+   *   mobile?: boolean,
+   *   onChange?: (view?: any) => void,
+   *   onStatus?: () => void,
+   *   focusSyncCooldownMs?: number,
+   *   lanDebounceMs?: number,
+   * }} opts
+   */
   constructor({
     invoke,
     native = false,
@@ -33,6 +44,10 @@ export class SyncStore {
     this.mobile = mobile;
     this.onChange = onChange;
     this.onStatus = onStatus;
+    /** @type {((text: string) => void) | null} */
+    this.notice = null;
+    /** @type {(() => boolean) | null} */
+    this.canSync = null;
     this.focusSyncCooldownMs = focusSyncCooldownMs;
     this.lanDebounceMs = lanDebounceMs;
     this.lastFocusSyncAt = 0;

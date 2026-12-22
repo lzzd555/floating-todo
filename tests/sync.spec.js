@@ -34,9 +34,10 @@ test('native persistence tracks first edit, WebDAV settings synchronize, secrets
   await page.reload(); await expect(page.locator('.row .title')).toHaveText('同步任务');
   await syncSettings(page);
   await page.locator('[data-sync-url]').fill('https://dav.example.test/'); await page.locator('[data-sync-user]').fill('alice'); await page.locator('[data-sync-password]').fill('secret-test-password');
-  await page.locator('[data-sync-test]').click(); await expect(page.locator('[data-sync-message]')).toContainText('连接及目录读取成功');
+  await page.locator('[data-sync-test]').click(); await expect(page.locator('[data-sync-message]')).toContainText('连接成功');
   await page.locator('[data-sync-now]').click(); await expect(page.locator('[data-sync-message]')).toHaveText('同步完成');
-  await expect(page.locator('[data-sync-status]')).toContainText('待上传 0');
+  await expect(page.locator('[data-sync-status]')).toContainText('上次同步');
+  await expect(page.locator('[data-sync-status]')).not.toContainText('待上传');
   await page.screenshot({ path: 'test-results/sync-settings.png' });
   await page.locator('[data-sync-close]').click(); await page.locator('[data-act="settings"]').click(); await page.locator('[data-s="export"]').click();
   const saved = await page.evaluate(() => [window.__backup, localStorage.getItem('test-native-db')]);
@@ -66,7 +67,7 @@ test('conflict editing validates and saves a new version', async ({ page }) => {
 test('automatic synchronization proceeds while the new-task input retains focus', async ({ page }) => {
   await boot(page); await syncSettings(page);
   await page.locator('[data-sync-url]').fill('https://dav.example.test/'); await page.locator('[data-sync-user]').fill('alice'); await page.locator('[data-sync-password]').fill('test-password');
-  await page.locator('[data-sync-enabled]').check(); await page.locator('[data-sync-save]').click(); await expect(page.locator('[data-sync-message]')).toHaveText('设置已保存');
+  await page.locator('[data-sync-enabled]').click(); await page.locator('[data-sync-save]').click(); await expect(page.locator('[data-sync-message]')).toHaveText('设置已保存');
   await page.locator('[data-sync-close]').click(); await page.locator('#main-input').fill('自动同步'); await page.locator('#main-input').press('Enter');
   await expect(page.locator('#main-input')).toBeFocused();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('test-native-db')).sync.lastSuccess), { timeout: 10000 }).toBeTruthy();

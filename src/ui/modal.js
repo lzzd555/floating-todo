@@ -2,6 +2,21 @@
  * Sticky Footer, Escape handling, Tab focus trapping, focus restoration, and Android Back support. */
 import { esc } from '../shared.js';
 
+export function renderSwitch({ attr, label, on, id = '' }) {
+  const idAttr = id ? ` id="${esc(id)}"` : '';
+  return `<button type="button" class="switch ${on ? 'on' : ''}"${idAttr} ${attr} role="switch" aria-checked="${Boolean(on)}" aria-label="${esc(label)}"></button>`;
+}
+
+export function setSwitchState(el, on) {
+  if (!el) return;
+  el.classList.toggle('on', Boolean(on));
+  el.setAttribute('aria-checked', String(Boolean(on)));
+}
+
+export function isSwitchOn(el) {
+  return Boolean(el && (el.getAttribute('aria-checked') === 'true' || el.classList.contains('on')));
+}
+
 const stack = [];
 let keyListenerAttached = false;
 
@@ -105,7 +120,7 @@ export function openModal({
     overlay.remove();
     syncKeyListener();
     try { onClose?.(); } catch { /* ignore */ }
-    if (restoreFocus && previousFocus?.isConnected && typeof previousFocus.focus === 'function') {
+    if (restoreFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) {
       previousFocus.focus({ preventScroll: true });
     }
   }
@@ -113,11 +128,12 @@ export function openModal({
   const entry = { overlay, close, cleanupOnly };
 
   overlay.addEventListener('click', (e) => {
-    if (e.target === overlay || e.target.closest(closeSelector)) {
+    const target = e.target instanceof Element ? e.target : null;
+    if (e.target === overlay || target?.closest(closeSelector)) {
       close();
       return;
     }
-    if (back && e.target.closest(backSelector)) {
+    if (back && target?.closest(backSelector)) {
       close({ restoreFocus: false });
       back();
     }
@@ -125,8 +141,9 @@ export function openModal({
 
   overlay.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
-    const focusables = [...overlay.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-      .filter((el) => !el.disabled && el.offsetParent !== null);
+    const focusables = /** @type {HTMLElement[]} */ ([
+      ...overlay.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])'),
+    ]).filter((el) => !/** @type {HTMLButtonElement} */ (el).disabled && el.offsetParent !== null);
     if (!focusables.length) return;
     if (e.shiftKey && document.activeElement === focusables[0]) {
       e.preventDefault();
@@ -142,7 +159,7 @@ export function openModal({
   syncKeyListener();
 
   if (autoFocus) {
-    overlay.querySelector('button, input, select, textarea')?.focus({ preventScroll: true });
+    /** @type {HTMLElement | null} */ (overlay.querySelector('button, input, select, textarea'))?.focus({ preventScroll: true });
   }
 
   return { overlay, close };

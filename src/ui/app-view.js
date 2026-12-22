@@ -23,7 +23,6 @@ export function buildRowHtml(it, day, kind, { compact, classificationUI, rowActi
         </div>`;
       } else {
         actions = `<div class="actions">
-          <button type="button" class="icon-btn sm" data-class-ui="task" data-task="${safeId}" title="项目与标签" aria-label="项目与标签：${safeTitle}">#</button>
           <button type="button" class="icon-btn sm" data-act="unpin" data-id="${safeId}" title="取消每天" aria-label="取消每天：${safeTitle}">${ICONS.pinOff}</button>
           <button type="button" class="icon-btn sm" data-act="rdel" data-id="${safeId}" title="删除" aria-label="删除每天待办：${safeTitle}">${ICONS.trash}</button>
         </div>`;
@@ -72,7 +71,7 @@ export function buildFloatingHtml({ state, mode, quickDraft, quickDay, quickErro
     <button type="button" class="mini-peek" data-act="peek" title="${preview ? expanded ? '收起最近任务' : '展开三个任务' : '查看最近任务'}" aria-label="${preview ? expanded ? '收起最近任务' : '展开三个任务' : '查看最近任务'}" aria-expanded="${preview}">${ICONS.chevron}</button>
     <span class="sr-only" role="status">${esc(quickMessage)}</span>
   </div>${capturing ? `<section class="quick-capture" aria-label="快速新增待办">
-    <div class="quick-heading"><span>记下一件事</span><button type="button" class="icon-btn sm" data-act="quick-close" aria-label="收起输入框" title="收起并保留草稿">${ICONS.x}</button></div>
+    <div class="quick-heading"><span>快速添加</span><button type="button" class="icon-btn sm" data-act="quick-close" aria-label="收起输入框" title="收起并保留草稿">×</button></div>
     <div class="composer quick-composer"><input id="quick-input" placeholder="接下来要做什么？" value="${esc(quickDraft)}" /></div>
     <div class="quick-error" role="alert" ${quickError ? '' : 'hidden'}>${esc(quickError)}</div>
     <div class="quick-footer"><select id="quick-day" aria-label="新待办的日期">${DAY_KEYS.map((day) => `<option value="${day}" ${day === quickDay ? 'selected' : ''}>${DAY_TITLE[day]}</option>`).join('')}</select><span>Enter 添加</span><button type="button" class="send" data-act="quick-submit" aria-label="保存待办" ${quickDraft.trim() ? '' : 'disabled'}>${ICONS.arrowUp}</button></div>
@@ -106,11 +105,11 @@ export function buildPanelHtml({
   let html = '';
 
   if (!compact) {
-    const sub = cnt === 0 ? '这一页已经清空' : `${DAY_TITLE[state.selectedDay]}还有 ${cnt} 件事`;
+    const sub = cnt > 0 ? `<p>${DAY_TITLE[state.selectedDay]} ${cnt} 项</p>` : '';
     html += `<div class="header">
-      <div class="titles"><h1>悬浮待办</h1><p>${sub}</p></div>
+      <div class="titles"><h1>悬浮待办</h1>${sub}</div>
       <div class="spacer"></div>
-      ${showMiniBar ? `<button type="button" class="count-pill ${cnt === 0 ? 'zero' : ''}" data-act="collapse" title="收起为悬浮栏" aria-label="${cnt} 件待办，收起为悬浮栏">${cnt > 99 ? '99+' : cnt}</button>` : ''}
+      ${showMiniBar ? `<button type="button" class="count-pill ${cnt === 0 ? 'zero' : ''}" data-act="collapse" title="收起为悬浮栏" aria-label="${cnt} 项待办，收起为悬浮栏">${cnt > 99 ? '99+' : cnt}</button>` : ''}
       <button type="button" class="icon-btn" data-act="settings" title="设置" aria-label="设置">${ICONS.gear}</button>
     </div>`;
 
@@ -159,17 +158,16 @@ export function buildPanelHtml({
 
   const list = dayItems(state, day).filter(classificationUI.filtered);
   if (list.length === 0) {
-    const a = classificationUI.hasFilters()
-      ? '没有符合条件的任务'
+    const hasFilter = classificationUI.hasFilters();
+    const a = hasFilter
+      ? '没有匹配待办'
       : showRecurring
-        ? `${DAY_TITLE[day]}没有临时待办`
-        : `${DAY_TITLE[day]}还没有待办`;
-    const b = classificationUI.hasFilters()
-      ? '<button type="button" class="link-btn" data-class-ui="clear">清除筛选</button>'
-      : showRecurring
-        ? '上方是每天常驻的事'
-        : '写下一件真正要推进的事';
-    html += `<div class="empty"><div class="ic">${ICONS.note}</div><div class="a">${a}</div><div class="b">${b}</div></div>`;
+        ? `${DAY_TITLE[day]}暂无其他待办`
+        : `${DAY_TITLE[day]}暂无待办`;
+    const b = hasFilter
+      ? '<div class="b"><button type="button" class="empty-clear-btn" data-class-ui="clear">清除筛选</button></div>'
+      : '';
+    html += `<div class="empty"><div class="ic">${ICONS.note}</div><div class="a">${a}</div>${b}</div>`;
   } else {
     html += '<div class="list">';
     list.forEach((it) => { html += buildRowHtml(it, day, 'normal', { compact, classificationUI, rowActionMode }); });
@@ -183,7 +181,7 @@ export function buildPanelHtml({
     }
     html += `<div class="composer main-composer">
       <span class="ic">${composerEditId ? ICONS.pencil : ICONS.plus}</span>
-      <input id="main-input" placeholder="${composerEditId ? '编辑待办标题' : '添加' + DAY_TITLE[state.selectedDay] + '待办'}" value="${esc(draft)}"/>
+      <input id="main-input" placeholder="${composerEditId ? '编辑待办标题' : '添加待办，如 明天 15:00 +工作'}" value="${esc(draft)}"/>
       ${composerEditId ? `<button type="button" class="icon-btn sm" data-act="canceledit" title="取消编辑" aria-label="取消编辑">${ICONS.x}</button>` : ''}
       <button type="button" class="send ${draft.trim() ? '' : 'off'}" data-act="submit" title="${composerEditId ? '保存修改' : '添加待办'}" aria-label="${composerEditId ? '保存修改' : '添加待办'}">${ICONS.arrowUp}</button>
     </div>`;

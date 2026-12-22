@@ -224,8 +224,7 @@ html.platform-mobile .row .actions .icon-btn.sm::after {
   content: none;
 }
 
-html.platform-mobile .switch::before,
-html.platform-mobile input[type="checkbox"].toggle-switch::before {
+html.platform-mobile .switch::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -412,27 +411,23 @@ html[data-platform-style="ios-hig"][data-theme="system"][data-resolved-theme="da
   --selected-seg: 58, 58, 60;
 }
 
-html[data-platform-style="ios-hig"] .switch,
-html[data-platform-style="ios-hig"] input[type="checkbox"].toggle-switch {
+html[data-platform-style="ios-hig"] .switch {
   width: 46px;
   height: 28px;
 }
 
-html[data-platform-style="ios-hig"] .switch.on,
-html[data-platform-style="ios-hig"] input[type="checkbox"].toggle-switch:checked {
+html[data-platform-style="ios-hig"] .switch.on {
   background: #34c759;
 }
 
-html[data-platform-style="ios-hig"] .switch::after,
-html[data-platform-style="ios-hig"] input[type="checkbox"].toggle-switch::after {
+html[data-platform-style="ios-hig"] .switch::after {
   width: 24px;
   height: 24px;
   top: 2px;
   left: 2px;
 }
 
-html[data-platform-style="ios-hig"] .switch.on::after,
-html[data-platform-style="ios-hig"] input[type="checkbox"].toggle-switch:checked::after {
+html[data-platform-style="ios-hig"] .switch.on::after {
   transform: translateX(18px);
 }
 

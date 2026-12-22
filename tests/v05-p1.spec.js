@@ -319,10 +319,9 @@ test('Platform profiles: Windows Fluent, Android Material, and pure Web adapt co
   await expect(page.locator('html')).toHaveAttribute('data-platform-style', 'windows-fluent');
   await expect(page.locator('.panel')).toHaveCSS('border-radius', '12px');
   await page.locator('[data-act="settings"]').click();
-  await expect(page.locator('.settings-tips')).toContainText('Ctrl+Shift+Space');
-  await expect(page.locator('.settings-tips')).toContainText('系统托盘');
   await expect(page.locator('[data-s="showOnDesktop"]')).toBeVisible();
-  await page.locator('[data-s="close"]').click();
+  await page.locator('[data-s="clickThrough"]').click();
+  await expect(page.locator('.classification-notice')).toContainText('系统托盘');
 
   // 2. Android Material 3 mobile
   await page.setViewportSize({ width: 390, height: 844 });

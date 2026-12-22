@@ -31,7 +31,7 @@ test('Phase 2: keyed reconciler preserves #main-input DOM/focus/draft and untouc
   const empty = { ...makeBase(), projects: [], tags: [], itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] }, recurringItems: [] };
   commitView(doc, empty, makeBase());
 
-  await page.addInitScript(({ key, rawDoc }) => {
+  await page.addInitScript(({ rawDoc }) => {
     let saved = rawDoc;
     let gen = 1;
     window.__TAURI_INTERNALS__ = {};
@@ -164,7 +164,7 @@ test('P2-4: LAN modal stops polling when disabled and polls on-demand only while
   expect(await page.evaluate(() => window.__lanStatusCalls)).toBe(1);
 
   // Enable LAN: polling activates while modal is open
-  await page.locator('[data-lan-enabled]').check();
+  await page.locator('[data-lan-enabled]').click();
   await page.locator('[data-lan-save]').click();
   await expect(page.locator('[data-lan-status]')).toContainText('已开启');
   const callsAfterEnable = await page.evaluate(() => window.__lanStatusCalls);

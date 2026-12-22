@@ -12,6 +12,7 @@ export function createWindowController({
   let mode = 'panel';
   let transitioning = false;
   let lastFullSize = { ...PANEL_DEFAULT };
+  /** @type {Promise<any>} */
   let task = Promise.resolve();
   let direction = { horizontal: 'left', vertical: 'down' };
 

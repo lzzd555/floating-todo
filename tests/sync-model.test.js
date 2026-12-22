@@ -17,10 +17,10 @@ function seedDoc(s = base()) {
 test('different tasks merge; concurrent edits converge in either delivery order and preserve all branches', () => {
   const root = newDocument(); writeRevision(root, 'task', 'a', payload('a'), { now: 100 });
   const devices = [fork(root), fork(root), fork(root)];
-  devices.forEach((doc, i) => writeRevision(doc, 'task', 'a', payload('a', { title: `edit ${i}` }), { now: 200 + i }));
+  devices.forEach((doc, i) => { writeRevision(doc, 'task', 'a', payload('a', { title: `edit ${i}` }), { now: 200 + i }); });
   writeRevision(devices[0], 'task', 'b', payload('b'));
   const x = newDocument(), y = newDocument();
-  devices.forEach(d => mergeRevisions(x, d.revisions)); devices.reverse().forEach(d => mergeRevisions(y, d.revisions));
+  devices.forEach(d => { mergeRevisions(x, d.revisions); }); devices.reverse().forEach(d => { mergeRevisions(y, d.revisions); });
   assert.equal(active(x, 'a').payload.title, 'edit 2'); assert.equal(active(y, 'a').revisionId, active(x, 'a').revisionId);
   assert.equal(conflicts(x)[0].heads.length, 3); assert.ok(active(x, 'b'));
   const c = conflicts(x)[0]; resolveConflict(x, c.key, c.heads[0]); mergeRevisions(y, x.revisions);

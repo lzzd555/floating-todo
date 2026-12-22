@@ -135,7 +135,7 @@ test('filters are date intersections, label OR, and clear-completed affects only
   await expect(page.locator('.row')).toHaveCount(2);
   await page.locator('[data-act="clear"]').click();
   s = await read(page); expect(s.itemsByDay.today.map(t => t.title)).toEqual(expect.arrayContaining(['甲', '乙'])); expect(s.itemsByDay.today.map(t => t.title)).not.toContain('丙');
-  await page.locator('[data-act="day"][data-day="tomorrow"]').click(); await expect(page.locator('.empty')).toContainText('没有符合条件');
+  await page.locator('[data-act="day"][data-day="tomorrow"]').click(); await expect(page.locator('.empty')).toContainText('没有匹配待办');
   await add(page, '隐藏任务 +生活'); await expect(page.locator('.classification-notice')).toContainText('当前筛选');
   await page.locator('.classification-notice [data-class-ui="clear"]').click(); await expect(page.locator('.row .title')).toHaveText('隐藏任务');
 });
@@ -210,7 +210,7 @@ test('recurring capture and editing keep classification and streak; duplicate re
   await page.locator('[data-act="raddtoggle"]').click();
   await page.locator('#recur-input').fill('23:59 阅读 +学习 #每天');
   await page.locator('[data-act="raddsubmit"]').click();
-  let s = await read(page); const reading = s.recurringItems.find(t => t.title === '阅读');
+  const s = await read(page); const reading = s.recurringItems.find(t => t.title === '阅读');
   expect(reading.time).toBe('23:59'); expect(reading.projectId).toBe(s.projects[0].id); expect(reading.tagIds).toHaveLength(1);
   await page.locator(`[data-act="redit"][data-id="${reading.id}"]`).click();
   await expect(page.locator('#recur-input')).toHaveValue('阅读 +学习 #每天');

@@ -1,6 +1,6 @@
 import { conflicts, resolveConflict, writeRevision } from '../domain/sync-model.js';
 import { esc } from '../shared.js';
-import { openModal } from './modal.js';
+import { openModal, renderSwitch, setSwitchState, isSwitchOn } from './modal.js';
 
 const typeName = { task: '待办', projects: '项目', tags: '标签', memo: '备忘录', completion: '打卡', order: '排序' };
 
@@ -37,13 +37,12 @@ export function openSyncSettings(store, onBack = null) {
   });
 
   overlay.querySelector('[data-sync-body]').innerHTML = `
-    <p class="sync-help">本地保存，联网后合并。两台设备填写相同的地址和空间名称。时区：${esc(s.timeZone || 'Asia/Shanghai')}。</p>
+    <p class="sync-help">填写相同的地址与空间名称即可多端合并。远端文件未加密，密码存本地凭据存储。</p>
     <label class="sync-field">WebDAV 地址<input type="url" data-sync-url placeholder="https://服务器/dav/" value="${esc(s.url)}" autocomplete="off"></label>
     <label class="sync-field">用户名<input data-sync-user value="${esc(s.username)}" autocomplete="username"></label>
-    <label class="sync-field">密码／应用专用密码<input data-sync-password type="password" placeholder="留空保留已保存密码" autocomplete="new-password"></label>
+    <label class="sync-field">密码<input data-sync-password type="password" placeholder="留空保留已保存密码" autocomplete="new-password"></label>
     <label class="sync-field">同步空间<input data-sync-space value="${esc(s.spaceId)}" maxlength="80"></label>
-    <label class="sync-check"><span>自动同步</span><input class="toggle-switch" data-sync-enabled type="checkbox" ${s.enabled ? 'checked' : ''}></label>
-    <p class="sync-help">密码保存到系统凭据存储。远端 JSON 未加密，服务端可以读取内容。更换空间会合并本机数据与目标空间数据。</p>
+    <div class="set-row"><span>自动同步</span>${renderSwitch({ attr: 'data-sync-enabled', label: '自动同步', on: s.enabled })}</div>
     <div class="sync-actions"><button type="button" class="data-btn" data-sync-save>保存设置</button><button type="button" class="data-btn" data-sync-test>测试连接</button><button type="button" class="data-btn" data-sync-now>立即同步</button></div>
     <p class="sync-status" data-sync-status role="status"></p><p class="sync-error" data-sync-message role="alert"></p>
     <button type="button" class="data-btn" data-sync-conflicts>查看同步冲突</button>`;
@@ -53,26 +52,52 @@ export function openSyncSettings(store, onBack = null) {
     const status = store.status();
     const statusEl = overlay.querySelector('[data-sync-status]');
     if (!statusEl) return;
-    statusEl.textContent = `${status.busy ? '正在同步' : status.enabled ? '自动同步已开启' : '自动同步已关闭'} · 待上传 ${status.pending} · 冲突 ${status.conflicts}\n上次成功：${status.lastSuccess ? new Date(status.lastSuccess).toLocaleString('zh-CN', { hour12: false }) : '尚未同步'}${status.error ? '\n' + status.error : ''}`;
+    const errLine = status.error ? `\n${status.error}` : '';
+    const lastLine = status.lastSuccess
+      ? `\n上次同步：${new Date(status.lastSuccess).toLocaleString('zh-CN', { hour12: false })}`
+      : '';
+    if (!status.configured || !status.enabled) {
+      const headline = status.busy
+        ? '正在同步…'
+        : status.lastSuccess
+          ? '未开启自动同步'
+          : '未开启同步';
+      statusEl.textContent = `${headline}${lastLine}${errLine}`;
+      return;
+    }
+    const parts = [status.busy ? '正在同步…' : '自动同步已开启'];
+    parts.push(status.pending ? `待上传 ${status.pending}` : '已同步');
+    if (status.conflicts) parts.push(`冲突 ${status.conflicts}`);
+    statusEl.textContent = `${parts.join(' · ')}${lastLine}${errLine}`;
   };
   window.addEventListener('todo-sync-status', listener);
   update();
 
   const save = async () => {
+    const urlEl = /** @type {HTMLInputElement} */ (overlay.querySelector('[data-sync-url]'));
+    const userEl = /** @type {HTMLInputElement} */ (overlay.querySelector('[data-sync-user]'));
+    const spaceEl = /** @type {HTMLInputElement} */ (overlay.querySelector('[data-sync-space]'));
+    const passEl = /** @type {HTMLInputElement} */ (overlay.querySelector('[data-sync-password]'));
     await store.configure(
       {
-        url: overlay.querySelector('[data-sync-url]').value.trim(),
-        username: overlay.querySelector('[data-sync-user]').value.trim(),
-        spaceId: overlay.querySelector('[data-sync-space]').value.trim(),
-        enabled: overlay.querySelector('[data-sync-enabled]').checked,
+        url: urlEl.value.trim(),
+        username: userEl.value.trim(),
+        spaceId: spaceEl.value.trim(),
+        enabled: isSwitchOn(overlay.querySelector('[data-sync-enabled]')),
       },
-      overlay.querySelector('[data-sync-password]').value,
+      passEl.value,
     );
-    overlay.querySelector('[data-sync-password]').value = '';
+    passEl.value = '';
   };
 
   overlay.addEventListener('click', async (e) => {
-    const button = e.target.closest('[data-sync-save], [data-sync-test], [data-sync-now], [data-sync-conflicts]');
+    const target = e.target instanceof Element ? e.target : null;
+    const sw = target?.closest('[data-sync-enabled]');
+    if (sw) {
+      setSwitchState(sw, !isSwitchOn(sw));
+      return;
+    }
+    const button = /** @type {HTMLButtonElement | null} */ (target?.closest('[data-sync-save], [data-sync-test], [data-sync-now], [data-sync-conflicts]'));
     if (!button) return;
     if (button.hasAttribute('data-sync-conflicts')) {
       close({ restoreFocus: false });
@@ -86,7 +111,7 @@ export function openSyncSettings(store, onBack = null) {
       if (button.hasAttribute('data-sync-test')) {
         const response = await store.request('', 'PROPFIND');
         if (response.status !== 207) throw new Error(`连接测试失败（${response.status}）`);
-        message(overlay, '连接及目录读取成功；创建和写入权限将在同步时验证。');
+        message(overlay, '连接成功');
       } else if (button.hasAttribute('data-sync-now')) {
         await store.sync(true);
         message(overlay, '同步完成');
@@ -117,8 +142,8 @@ export function openConflicts(store, onBack = null) {
   const { overlay, close } = syncPanel('同步冲突', { onBack, backLabel: '返回同步设置' });
   const body = overlay.querySelector('[data-sync-body]');
   const list = conflicts(store.doc);
-  body.innerHTML = '<p class="sync-help">最新修改已生效。其他版本保留，可替换、编辑或另存。正常的先后编辑不会显示在这里。</p><p data-sync-message class="sync-error" role="alert"></p>';
-  if (!list.length) body.insertAdjacentHTML('beforeend', '<p>暂无待处理冲突。</p>');
+  body.innerHTML = '<p class="sync-help">已采用最新修改，其他并发版本保留在下方。</p><p data-sync-message class="sync-error" role="alert"></p>';
+  if (!list.length) body.insertAdjacentHTML('beforeend', '<p>暂无待处理冲突</p>');
   for (const conflict of list) {
     const group = document.createElement('section');
     group.className = 'sync-conflict';
@@ -128,7 +153,8 @@ export function openConflicts(store, onBack = null) {
       card.className = 'sync-version';
       card.innerHTML = `<strong>${r.revisionId === conflict.winner.revisionId ? '当前生效' : '其他版本'}${r.deleted ? ' · 已删除' : ''}</strong><p class="sync-help">${r.modifiedAt ? esc(new Date(r.modifiedAt).toLocaleString('zh-CN', { hour12: false })) : '旧版迁移，修改时间未知'} · ${esc(r.deviceId.slice(0, 8))}</p><pre>${esc(describe(r, store))}</pre><div class="sync-actions"><button type="button" class="link-btn" data-resolve>${r.revisionId === conflict.winner.revisionId ? '保留此版本' : '替换为此版本'}</button><button type="button" class="link-btn" data-edit>编辑后保存</button>${r.entityType === 'task' ? '<button type="button" class="link-btn" data-copy>另存为新任务</button>' : ''}</div>`;
       card.addEventListener('click', async (e) => {
-        const action = e.target.closest('[data-resolve], [data-edit], [data-copy]');
+        const target = e.target instanceof Element ? e.target : null;
+        const action = target?.closest('[data-resolve], [data-edit], [data-copy]');
         if (!action) return;
         try {
           if (action.hasAttribute('data-edit')) {
@@ -185,20 +211,22 @@ function editVersion(store, conflict, revision, done) {
   if (revision.entityType === 'completion' || (revision.entityType === 'task' && p.kind === 'one_off')) {
     fields += `<label class="sync-check"><input data-field="completed" type="checkbox" ${p.completed ? 'checked' : ''}>已完成</label>`;
   }
-  body.innerHTML = fields + '<p class="sync-help">保存后会替换当前内容，并处理此事项已显示的冲突。</p><p data-sync-message class="sync-error"></p><button type="button" class="data-btn" data-save-version>保存并同步</button>';
-  body.querySelector('[data-save-version]').onclick = async () => {
+  body.innerHTML = fields + '<p class="sync-help">保存后将替换当前版本并解决冲突。</p><p data-sync-message class="sync-error"></p><button type="button" class="data-btn" data-save-version>保存并同步</button>';
+  /** @type {HTMLButtonElement} */ (body.querySelector('[data-save-version]')).onclick = async () => {
     try {
       const latest = conflicts(store.doc).find((c) => c.key === conflict.key);
       if (!latest || latest.heads.map((h) => h.revisionId).sort().join() !== conflict.heads.map((h) => h.revisionId).sort().join()) {
         throw new Error('冲突状态已变化，请重新打开');
       }
       const payload = structuredClone(p);
-      body.querySelectorAll('[data-field]').forEach((input) => {
-        payload[input.dataset.field] = input.dataset.field === 'tagIds'
-          ? [...input.selectedOptions].map((option) => option.value)
-          : input.type === 'checkbox'
+      body.querySelectorAll('[data-field]').forEach((el) => {
+        const input = /** @type {HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement} */ (el);
+        const key = input.dataset.field;
+        payload[key] = key === 'tagIds'
+          ? [.../** @type {HTMLSelectElement} */ (input).selectedOptions].map((option) => option.value)
+          : input instanceof HTMLInputElement && input.type === 'checkbox'
             ? input.checked
-            : input.type === 'number'
+            : input instanceof HTMLInputElement && input.type === 'number'
               ? Number(input.value)
               : input.value;
       });
@@ -216,16 +244,17 @@ function editVersion(store, conflict, revision, done) {
 }
 
 export function confirmImport(counts, apply) {
-  const { overlay, close } = syncPanel('导入备份预览');
-  overlay.querySelector('[data-sync-body]').innerHTML = `<p>新增 ${counts.added} 项，修改 ${counts.updated} 项，删除 ${counts.deleted} 项。</p><p class="sync-help">统计包含任务、分类、打卡和排序记录。备份内容作为新的修改合并，本机独有事项保留，设备设置保留。</p><p data-sync-message class="sync-error"></p><button type="button" class="data-btn" data-import-confirm>确认导入</button>`;
-  overlay.querySelector('[data-import-confirm]').onclick = async (e) => {
-    e.target.disabled = true;
+  const { overlay, close } = syncPanel('导入备份');
+  overlay.querySelector('[data-sync-body]').innerHTML = `<p>将新增 ${counts.added} 项、更新 ${counts.updated} 项、删除 ${counts.deleted} 项。</p><p class="sync-help">本机独有待办与设置会保留。</p><p data-sync-message class="sync-error"></p><button type="button" class="data-btn" data-import-confirm>确认导入</button>`;
+  /** @type {HTMLButtonElement} */ (overlay.querySelector('[data-import-confirm]')).onclick = async (e) => {
+    const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+    btn.disabled = true;
     try {
       await apply();
       close();
     } catch (error) {
       message(overlay, String(error.message || error), true);
-      e.target.disabled = false;
+      btn.disabled = false;
     }
   };
 }

@@ -1,20 +1,13 @@
 /* Settings modal driven by PlatformProfile capabilities with debounced local preference persistence. */
 import { ICONS, esc, hexToRgb, rgbToHex } from '../shared.js';
-import { openModal } from './modal.js';
+import { openModal, renderSwitch, setSwitchState } from './modal.js';
 import { normalizeOpacity } from '../domain/task-actions.js';
 import { createPlatformProfile } from '../platform/platform-profile.js';
 
 let openSettingsModal = null;
 
 function switchHtml({ key, label, on, id = '' }) {
-  const idAttr = id ? ` id="${esc(id)}"` : '';
-  return `<button type="button" class="switch ${on ? 'on' : ''}"${idAttr} data-s="${esc(key)}" role="switch" aria-checked="${Boolean(on)}" aria-label="${esc(label)}"></button>`;
-}
-
-function setSwitchState(el, on) {
-  if (!el) return;
-  el.classList.toggle('on', Boolean(on));
-  el.setAttribute('aria-checked', String(Boolean(on)));
+  return renderSwitch({ attr: `data-s="${esc(key)}"`, label, on, id });
 }
 
 export function syncOpenSettingsSwitches(settings) {
@@ -83,22 +76,12 @@ export function openSettings({
   const showSyncGroup = caps.lanSync || caps.webdavSync || caps.backupNative;
   const showDesktopAlwaysOnTop = caps.windowControls && caps.clickThrough;
 
-  const tipsLines = [];
-  if (caps.desktopShortcuts && interaction.quickCaptureShortcut) {
-    tipsLines.push(`💡 全局快捷键 <b>${esc(interaction.quickCaptureShortcut)}</b> 可在任意应用中唤起并聚焦输入框，快速记一笔。`);
-  }
-  tipsLines.push('⏰ 输入「明天 15:00 开会」会自动识别日期与提醒时间。');
-  tipsLines.push('输入 <b>#标签</b> 或 <b>+项目</b> 可分类，方向键选择、Tab / Enter 补全。');
-  if (caps.clickThrough && interaction.trayLabel) {
-    tipsLines.push(`🖱️ 开启鼠标穿透后浮窗不再挡点击，可从<b>${esc(interaction.trayLabel)}「切换鼠标穿透」</b>关回来。`);
-  }
-
   const bodyHtml = `
     <section class="settings-group" aria-labelledby="settings-window-title">
       <h3 id="settings-window-title">${caps.windowControls ? '窗口与行为' : '通用'}</h3>
       ${showDesktopAlwaysOnTop ? `<div class="set-row"><span>始终置顶</span>${switchHtml({ key: 'alwaysOnTop', label: '始终置顶', on: s.alwaysOnTop })}</div>` : ''}
-      ${caps.desktopPin ? `<div class="set-row"><span>固定在桌面（Win+D 后仍显示）</span>${switchHtml({ key: 'showOnDesktop', label: '固定在桌面', on: s.showOnDesktop })}</div>` : ''}
-      ${caps.clickThrough ? `<div class="set-row"><span>鼠标穿透（点击落到下层）</span>${switchHtml({ key: 'clickThrough', label: '鼠标穿透', on: s.clickThrough })}</div>` : ''}
+      ${caps.desktopPin ? `<div class="set-row"><span>固定在桌面</span>${switchHtml({ key: 'showOnDesktop', label: '固定在桌面', on: s.showOnDesktop })}</div>` : ''}
+      ${caps.clickThrough ? `<div class="set-row"><span>鼠标穿透</span>${switchHtml({ key: 'clickThrough', label: '鼠标穿透', on: s.clickThrough })}</div>` : ''}
       ${caps.autostart ? `<div class="set-row"><span>开机自启动</span>${switchHtml({ key: 'autostart', label: '开机自启动', on: false, id: 'autostart-sw' })}</div>` : ''}
       <div class="set-row"><span>开启备忘录</span>${switchHtml({ key: 'memoEnabled', label: '开启备忘录', on: s.memoEnabled })}</div>
     </section>
@@ -130,8 +113,8 @@ export function openSettings({
     </section>
     ${showSyncGroup ? `<section class="settings-group" aria-labelledby="settings-sync-title">
       <h3 id="settings-sync-title">同步与备份</h3>
-      ${caps.lanSync ? '<button type="button" class="data-btn" data-s="lan"><span>局域网与跨网同步</span><span aria-hidden="true">›</span></button>' : ''}
-      ${caps.webdavSync ? '<button type="button" class="data-btn" data-s="sync"><span>WebDAV 同步与冲突</span><span aria-hidden="true">›</span></button>' : ''}
+      ${caps.lanSync ? '<button type="button" class="data-btn" data-s="lan"><span>多端局域网同步</span><span aria-hidden="true">›</span></button>' : ''}
+      ${caps.webdavSync ? '<button type="button" class="data-btn" data-s="sync"><span>WebDAV 同步</span><span aria-hidden="true">›</span></button>' : ''}
       ${caps.backupNative ? `<div class="set-row">
         <button type="button" class="data-btn" data-s="export">${ICONS.download}<span>导出备份</span></button>
         <button type="button" class="data-btn" data-s="import">${ICONS.upload}<span>导入备份</span></button>
@@ -140,9 +123,8 @@ export function openSettings({
     ${caps.nativeUpdates ? '<section class="settings-group" data-update-panel></section>' : ''}
     <section class="settings-group" aria-labelledby="settings-notifications-title">
       <h3 id="settings-notifications-title">通知</h3>
-      <div class="set-row"><span>本机到点提醒</span>${switchHtml({ key: 'remindersEnabled', label: '本机到点提醒', on: remindersOn })}</div>
-    </section>
-    <div class="settings-tips">${tipsLines.join('<br>')}</div>`;
+      <div class="set-row"><span>到点提醒</span>${switchHtml({ key: 'remindersEnabled', label: '到点提醒', on: remindersOn })}</div>
+    </section>`;
 
   let localSaveTimer = null;
   let localSaveDirty = false;
@@ -160,7 +142,7 @@ export function openSettings({
   }
 
   const modalHandle = openModal({
-    title: '小组件设置',
+    title: '设置',
     bodyHtml,
     closeAttr: 'data-s="close"',
     onClose: () => {
@@ -204,7 +186,8 @@ export function openSettings({
   }
 
   overlay.addEventListener('click', (e) => {
-    const sw = e.target.closest('[data-s]');
+    const target = e.target instanceof Element ? e.target : null;
+    const sw = /** @type {HTMLElement | null} */ (target?.closest('[data-s]'));
     if (sw) {
       const key = sw.dataset.s;
       const state = getState();
@@ -229,7 +212,7 @@ export function openSettings({
         setSwitchState(sw, state.settings.memoEnabled);
       } else if (key === 'resetBg') {
         state.settings.customBg = null;
-        const colorInput = overlay.querySelector('#bg-color');
+        const colorInput = /** @type {HTMLInputElement | null} */ (overlay.querySelector('#bg-color'));
         if (colorInput) colorInput.value = '#dceaff';
         sw.classList.add('muted');
         clearTimeout(localSaveTimer);
@@ -242,7 +225,11 @@ export function openSettings({
         state.settings.clickThrough = !state.settings.clickThrough;
         setSwitchState(sw, state.settings.clickThrough);
         saveLocal();
-        if (state.settings.clickThrough) close({ restoreFocus: false });
+        if (state.settings.clickThrough) {
+          close({ restoreFocus: false });
+          const tray = interaction.trayLabel || '菜单栏图标';
+          showToast(`已开启鼠标穿透，可从${tray}「切换鼠标穿透」关闭`);
+        }
         applyWindowChrome();
         return;
       } else if (key === 'autostart') {
@@ -278,20 +265,20 @@ export function openSettings({
       return;
     }
 
-    const ap = e.target.closest('button[data-ap]');
+    const ap = /** @type {HTMLElement | null} */ (target?.closest('button[data-ap]'));
     if (ap && overlay.contains(ap)) {
       const state = getState();
       state.settings.appearance = ap.dataset.ap;
-      overlay.querySelectorAll('button[data-ap]').forEach((b) => b.classList.toggle('on', b === ap));
+      overlay.querySelectorAll('button[data-ap]').forEach((b) => { b.classList.toggle('on', b === ap); });
       saveLocal();
       applyWindowChrome();
     }
   });
 
-  const opRange = overlay.querySelector('#op-range');
+  const opRange = /** @type {HTMLInputElement | null} */ (overlay.querySelector('#op-range'));
   opRange?.addEventListener('input', (e) => {
     const state = getState();
-    state.settings.opacity = normalizeOpacity(e.target.value);
+    state.settings.opacity = normalizeOpacity(/** @type {HTMLInputElement} */ (e.target).value);
     const labelEl = overlay.querySelector('[data-opacity-label]');
     if (labelEl) labelEl.textContent = `${Math.round(state.settings.opacity * 100)}%`;
     applyWindowChrome();
@@ -299,10 +286,10 @@ export function openSettings({
   });
   opRange?.addEventListener('change', flushLocalSave);
 
-  const bgColor = overlay.querySelector('#bg-color');
+  const bgColor = /** @type {HTMLInputElement | null} */ (overlay.querySelector('#bg-color'));
   bgColor?.addEventListener('input', (e) => {
     const state = getState();
-    const rgb = hexToRgb(e.target.value);
+    const rgb = hexToRgb(/** @type {HTMLInputElement} */ (e.target).value);
     if (!rgb) return;
     state.settings.customBg = rgb;
     overlay.querySelector('[data-s="resetBg"]')?.classList.remove('muted');

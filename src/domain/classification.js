@@ -24,6 +24,20 @@ export function ensureCategory(state, kind, value) {
   return entry;
 }
 
+export function createCategory(state, kind, value, color = null) {
+  const name = cleanName(value);
+  if (!name) throw new Error("名称不能为空");
+  if (state[kind].some((entry) => nameKey(entry.name) === nameKey(name))) {
+    throw new Error("已有同名分类");
+  }
+  const chosenColor = color || PALETTE[state.colorCounters[kind] % PALETTE.length];
+  if (!validColor(chosenColor)) throw new Error("颜色格式不正确");
+  const entry = { id: newId(), name, color: chosenColor };
+  state.colorCounters[kind]++;
+  state[kind].push(entry);
+  return entry;
+}
+
 export function updateCategory(state, kind, id, changes) {
   const entry = state[kind].find((value) => value.id === id);
   if (!entry) throw new Error("分类已不存在");
