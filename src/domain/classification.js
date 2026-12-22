@@ -1,5 +1,5 @@
 // Shared by v3 view projection, quick capture and classification settings.
-import { DAY_KEYS } from './shared.js';
+import { DAY_KEYS } from '../shared.js';
 
 export const SCHEMA_VERSION = 3;
 export const PALETTE = ["#397fe5", "#ae65d6", "#d7628e", "#da8740", "#4a9b74", "#399cac", "#8675d4", "#b29a38"];
@@ -55,7 +55,7 @@ export function removeCategory(state, kind, id, deleteTasks = false) {
 }
 
 // Tokens start at a word boundary. Quotes allow whitespace and escaped quotes.
-// Unquoted paths, URL fragments, C#, arithmetic and incomplete syntax remain text.
+// Unquoted paths, URL fragments, C#, arithmetic, pure numbers and incomplete syntax remain text.
 export function scanTokens(text) {
   const tokens = [];
   for (let i = 0; i < text.length; i++) {

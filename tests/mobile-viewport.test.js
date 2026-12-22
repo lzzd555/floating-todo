@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { untransformedBottomInPanel, createMobileViewportController } from '../src/mobile-viewport.js';
+import { untransformedBottomInPanel, createMobileViewportController } from '../src/platform/mobile-viewport.js';
 
 test('untransformedBottomInPanel subtracts ancestor scrollTop inside scrollable containers', () => {
   const panel = { offsetTop: 0, offsetHeight: 844, offsetParent: null, parentElement: null, scrollTop: 0 };

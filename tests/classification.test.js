@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ensureCategory, updateCategory, categoryCount, removeCategory, parseClassification, resolveClassification, editText, activeToken, suggestions, matchesFilters, PALETTE } from '../src/classification.js';
+import { ensureCategory, updateCategory, categoryCount, removeCategory, parseClassification, resolveClassification, editText, activeToken, suggestions, matchesFilters, PALETTE } from '../src/domain/classification.js';
 
 const state = () => ({ selectedDay: 'today', projects: [], tags: [], colorCounters: { projects: 0, tags: 0 }, itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] }, recurringItems: [], settings: { opacity: .5 }, memo: { text: '' }, lastActiveDate: '2026-10-19' });
 const task = (id, extra = {}) => ({ id, title: '旧任务', completed: false, time: '15:00', streak: 5, ...extra });

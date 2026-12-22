@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SyncStore } from '../src/sync-store.js';
-import { writeRevision, currentEntities, conflicts, dateInZone } from '../src/sync-model.js';
+import { SyncStore } from '../src/services/sync-store.js';
+import { writeRevision, currentEntities, conflicts, dateInZone } from '../src/domain/sync-model.js';
 
 const snapshot = () => ({
   selectedDay: 'today',

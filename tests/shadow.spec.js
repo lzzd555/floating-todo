@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { newDocument, commitView, dateInZone } from '../src/sync-model.js';
+import { newDocument, commitView, dateInZone } from '../src/domain/sync-model.js';
 
 const CACHE_KEY = 'floating-todo/v3-preview';
 function buildDoc(extraSettings = {}, { injectLegacy = null } = {}) {

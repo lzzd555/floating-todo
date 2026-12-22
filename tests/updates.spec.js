@@ -124,7 +124,7 @@ test('checker coalesces requests and repeats after six hours', async ({ page }) 
   await page.goto('/');
   await page.clock.install();
   await page.evaluate(async () => {
-    const { createUpdateChecker } = await import('/update-ui.js');
+    const { createUpdateChecker } = await import('/ui/update-ui.js');
     window.checks = 0;
     window.checker = createUpdateChecker({
       invoke: () => { window.checks++; return new Promise(resolve => { window.finishUpdate = resolve; }); },

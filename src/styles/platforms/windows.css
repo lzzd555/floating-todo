@@ -1,0 +1,63 @@
+/* ==========================================================================
+   Platform: Windows Fluent Design (12px/8px/6px radii, 1px strokes, thin scrollbars)
+   ========================================================================== */
+html[data-platform-style="windows-fluent"] {
+  --panel-radius: 12px;
+  --radius-sheet: 12px;
+  --radius-card: 8px;
+  --radius-control: 6px;
+  --radius-sm: 4px;
+  --hairline: 1px;
+
+  --accent: #0067c0;
+  --accent-rgb: 0, 103, 192;
+  --accent-solid-bg: #005fb8;
+  --accent-text: #005a9e;
+
+  --panel-top: 243, 243, 243;
+  --panel-bottom: 243, 243, 243;
+  --row-bg: 255, 255, 255;
+  --row-bg-alpha: 0.78;
+  --row-hover-alpha: 0.96;
+  --row-border-alpha: 0.14;
+  --control-bg: 255, 255, 255;
+  --control-alpha: 0.76;
+  --control-hover-alpha: 0.95;
+  --control-stroke: rgba(15, 23, 42, 0.14);
+  --border: 15, 23, 42;
+  --border-alpha: 0.14;
+  --surface-shadow:
+    0 8px 20px -4px rgba(0, 0, 0, 0.16),
+    0 2px 6px -2px rgba(0, 0, 0, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+html[data-platform-style="windows-fluent"][data-theme="dark"],
+html[data-platform-style="windows-fluent"][data-theme="system"][data-resolved-theme="dark"] {
+  --accent: #60cdff;
+  --accent-rgb: 96, 205, 255;
+  --accent-solid-bg: #0078d4;
+  --accent-text: #60cdff;
+
+  --panel-top: 32, 32, 32;
+  --panel-bottom: 32, 32, 32;
+  --row-bg: 255, 255, 255;
+  --row-bg-alpha: 0.055;
+  --row-hover-alpha: 0.095;
+  --row-border-alpha: 0.11;
+  --control-bg: 255, 255, 255;
+  --control-alpha: 0.06;
+  --control-hover-alpha: 0.11;
+  --control-stroke: rgba(255, 255, 255, 0.12);
+  --border: 255, 255, 255;
+  --border-alpha: 0.12;
+  --surface-shadow:
+    0 10px 24px -4px rgba(0, 0, 0, 0.45),
+    0 2px 6px -2px rgba(0, 0, 0, 0.25),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+html[data-platform-style="windows-fluent"] *::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}

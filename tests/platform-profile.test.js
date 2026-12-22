@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlatformProfile } from '../src/platform-profile.js';
-import { detectPlatform, applyPlatformClasses } from '../src/platform.js';
-import { createWindowChromeController } from '../src/window-chrome.js';
+import { createPlatformProfile } from '../src/platform/platform-profile.js';
+import { detectPlatform, applyPlatformClasses } from '../src/platform/platform.js';
+import { createWindowChromeController } from '../src/platform/window-chrome.js';
 
 test('createPlatformProfile returns accurate visualStyle, capabilities, and interaction matrix across all platforms', () => {
   const mac = createPlatformProfile(detectPlatform({

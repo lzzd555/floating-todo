@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { newDocument, commitView, projectView, exportDocument, dateInZone, isoDate, shiftDate } from '../src/sync-model.js';
+import { newDocument, commitView, projectView, exportDocument, dateInZone, isoDate, shiftDate } from '../src/domain/sync-model.js';
 
 const CACHE_KEY = 'floating-todo/v3-preview';
 const date = () => dateInZone();

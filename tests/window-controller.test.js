@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWindowController } from '../src/window-controller.js';
+import { createWindowController } from '../src/platform/window-controller.js';
 
 function createMockWindowApi({ width = 340, height = 560, scale = 1 } = {}) {
   const state = {

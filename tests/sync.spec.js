@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { newDocument, writeRevision, mergeRevisions, dateInZone } from '../src/sync-model.js';
+import { newDocument, writeRevision, mergeRevisions, dateInZone } from '../src/domain/sync-model.js';
 const task = (id, title) => ({ id, title, kind: 'one_off', detail: '详情', time: null, scheduledDate: dateInZone(), completed: false, createdAt: 1, projectId: null, tagIds: [] });
 async function boot(page, document = newDocument()) {
   await page.addInitScript(({ document }) => {

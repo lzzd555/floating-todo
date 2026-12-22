@@ -1,5 +1,5 @@
 /* Pure date/time and natural-language quick input parsing. */
-import { DEFAULT_TIME_ZONE } from './shared.js';
+import { DEFAULT_TIME_ZONE } from '../shared.js';
 import { shiftDate } from './sync-model.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -22,7 +22,6 @@ export function nowHHMM(timeZone = DEFAULT_TIME_ZONE, now = new Date()) {
  * while ignoring ports/colons inside URLs or invalid timestamps. */
 export function parseTime(text) {
   const raw = String(text ?? '');
-  // Mask URLs with equal-length spaces so port numbers like http://127.0.0.1:8080 are never parsed as times.
   const masked = raw.replace(/https?:\/\/\S+/g, (url) => ' '.repeat(url.length));
 
   const colonMatch = masked.match(/(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])/);

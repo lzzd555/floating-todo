@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectPlatform } from '../src/platform.js';
-import { createWindowChromeController } from '../src/window-chrome.js';
+import { detectPlatform } from '../src/platform/platform.js';
+import { createWindowChromeController } from '../src/platform/window-chrome.js';
 
 function createFakeDoc() {
   const styles = new Map();

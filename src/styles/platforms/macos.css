@@ -1,0 +1,31 @@
+/* ==========================================================================
+   Platform: macOS Liquid Glass (NSGlassEffectView & concentric glass chrome)
+   ========================================================================== */
+html[data-platform-style="macos-glass"] {
+  --panel-radius: 24px;
+  --radius-sheet: 18px;
+  --radius-card: 12px;
+  --radius-control: 9px;
+  --radius-sm: 7px;
+}
+
+/* macOS 26/27+ native Liquid Glass (NSGlassEffectView, style=Clear, alphaValue=1.0) */
+html[data-surface="liquid"][data-native-glass="liquid"][data-window-mode="panel"] .panel::before,
+html[data-surface="liquid"][data-native-glass="liquid"][data-window-mode="mini"] .mini-bar::before {
+  background: linear-gradient(
+    165deg,
+    rgba(var(--panel-top), calc(var(--opacity) * var(--opacity) * var(--opacity) * 0.88)),
+    rgba(var(--panel-bottom), calc(var(--opacity) * var(--opacity) * var(--opacity) * 0.72))
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Refine outer border/shadow under macOS Liquid Glass so it does not double-rim NSGlassEffectView */
+html[data-surface="liquid"][data-native-glass="liquid"][data-window-mode="panel"] .panel,
+html[data-surface="liquid"][data-native-glass="liquid"][data-window-mode="mini"] .mini-bar {
+  border-color: rgba(var(--border), calc(var(--border-alpha) * 0.45));
+  box-shadow:
+    0 4px 12px -4px var(--shadow),
+    0 1px 3px -1px var(--shadow-ambient);
+}

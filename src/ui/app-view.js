@@ -1,9 +1,9 @@
 /* Pure HTML view builders for full panel, compact panel, floating mini/quick/tasks bar,
- * plus task completion confetti animation. */
-import { DAY_KEYS, DAY_TITLE, ICONS, esc, linkify } from './shared.js';
-import { formatDateLabel } from './task-parser.js';
-import { dayItems, incompleteCount } from './task-actions.js';
-import { recentTasks } from './todo-order.js';
+ * plus task completion confetti animation (with reduced-motion guard). */
+import { DAY_KEYS, DAY_TITLE, ICONS, esc, linkify } from '../shared.js';
+import { formatDateLabel } from '../domain/task-parser.js';
+import { dayItems, incompleteCount } from '../domain/task-actions.js';
+import { recentTasks } from '../domain/todo-order.js';
 
 const CONFETTI_COLORS = ['#007aff', '#28cd41', '#ff9500', '#ff3b30', '#af52de'];
 

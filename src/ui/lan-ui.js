@@ -1,5 +1,6 @@
+/* LAN & Iroh cross-network sync modal with on-demand status polling (zero idle IPC when disabled). */
 import { openConflicts } from './sync-ui.js';
-import { esc } from './shared.js';
+import { esc } from '../shared.js';
 import { openModal } from './modal.js';
 
 export function openLanSettings(store, onBack = null) {
@@ -26,6 +27,25 @@ export function openLanSettings(store, onBack = null) {
     <p class="sync-error" data-lan-message role="alert"></p>`;
 
   let timer = null;
+  let busy = false;
+  let refreshing = false;
+
+  function stopPolling() {
+    clearInterval(timer);
+    timer = null;
+  }
+
+  function startPolling() {
+    if (timer || !overlay.isConnected) return;
+    timer = setInterval(() => {
+      if (!overlay.isConnected) {
+        stopPolling();
+      } else if (!busy) {
+        refresh();
+      }
+    }, 1000);
+  }
+
   const { overlay, close } = openModal({
     title: '局域网与跨网同步',
     bodyHtml,
@@ -35,10 +55,7 @@ export function openLanSettings(store, onBack = null) {
     back: onBack,
     closeAttr: 'data-lan-close',
     backAttr: 'data-lan-back',
-    onClose: () => {
-      clearInterval(timer);
-      timer = null;
-    },
+    onClose: stopPolling,
   });
 
   const message = (text) => {
@@ -57,19 +74,21 @@ export function openLanSettings(store, onBack = null) {
     });
   }
 
-  let busy = false;
-  let refreshing = false;
-
   async function refresh() {
     if (!overlay.isConnected || refreshing) return;
     refreshing = true;
     try {
       if (!store.native) {
+        stopPolling();
         message('同步功能仅在客户端应用中可用');
         return;
       }
       const s = await store.invoke('lan_status');
       if (!overlay.isConnected) return;
+      // On-demand polling: poll every 1s ONLY while LAN sync is enabled.
+      if (s.enabled) startPolling();
+      else stopPolling();
+
       const irohInfo = s.iroh || {};
       const irohText = irohInfo.enabled
         ? ` · Iroh 跨网${irohInfo.relayUrl ? '（自建中继）' : '（公共中继）'}`
@@ -120,15 +139,6 @@ export function openLanSettings(store, onBack = null) {
       refreshing = false;
     }
   }
-
-  timer = setInterval(() => {
-    if (!overlay.isConnected) {
-      clearInterval(timer);
-      timer = null;
-    } else if (!busy) {
-      refresh();
-    }
-  }, 1000);
 
   overlay.addEventListener('click', async (e) => {
     const b = e.target.closest('button');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anchoredBounds, floatingBounds, BAR_SIZE, PANEL_DEFAULT, CAPTURE_SIZE } from '../src/window-layout.js';
+import { anchoredBounds, floatingBounds, BAR_SIZE, PANEL_DEFAULT, CAPTURE_SIZE } from '../src/platform/window-layout.js';
 
 for (const scale of [1, 1.25, 1.5, 2]) {
   for (const horizontal of ['left', 'right']) for (const vertical of ['up', 'down']) {

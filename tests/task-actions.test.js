@@ -20,7 +20,7 @@ import {
   captureRecurringDeleteSnapshot,
   captureClearCompletedSnapshot,
   restoreDeleteSnapshot,
-} from '../src/task-actions.js';
+} from '../src/domain/task-actions.js';
 
 test('createDefaultState initializes 70% opacity, shadowEnabled, remindersEnabled, and omits legacy surfaceStyle', () => {
   const s = createDefaultState({ today: '2026-10-20' });

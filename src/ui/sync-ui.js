@@ -1,5 +1,5 @@
-import { conflicts, resolveConflict, writeRevision } from './sync-model.js';
-import { esc } from './shared.js';
+import { conflicts, resolveConflict, writeRevision } from '../domain/sync-model.js';
+import { esc } from '../shared.js';
 import { openModal } from './modal.js';
 
 const typeName = { task: '待办', projects: '项目', tags: '标签', memo: '备忘录', completion: '打卡', order: '排序' };

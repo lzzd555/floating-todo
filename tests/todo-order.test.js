@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reorderItems, reorderVisibleItems, recentTasks } from "../src/todo-order.js";
+import { reorderItems, reorderVisibleItems, recentTasks } from "../src/domain/todo-order.js";
 
 test('recent tasks follow day then manual priority, skip completed and cap at three', () => {
   const source = { today: [{ id: 'done', completed: true }, { id: 'a' }], tomorrow: [{ id: 'b' }, { id: 'c' }, { id: 'd' }], dayAfterTomorrow: [{ id: 'e' }] };

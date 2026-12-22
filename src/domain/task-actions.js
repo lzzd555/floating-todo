@@ -1,6 +1,6 @@
 /* Pure task and recurring item domain operations (no DOM or native deps). */
 import { SCHEMA_VERSION } from './classification.js';
-import { DAY_KEYS, DEFAULT_TIME_ZONE, uid } from './shared.js';
+import { DAY_KEYS, DEFAULT_TIME_ZONE, uid } from '../shared.js';
 import { dateInZone, shiftDate } from './sync-model.js';
 
 export const DEFAULT_OPACITY = 0.7;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newDocument, projectView, writeRevision, mergeRevisions, currentEntities, conflicts, resolveConflict, commitView, setTaskOrder, exportDocument, importRevisionsAsEdits } from '../src/sync-model.js';
+import { newDocument, projectView, writeRevision, mergeRevisions, currentEntities, conflicts, resolveConflict, commitView, setTaskOrder, exportDocument, importRevisionsAsEdits } from '../src/domain/sync-model.js';
 const base = () => ({ schemaVersion: 3, selectedDay: 'today', projects: [], tags: [], colorCounters: { projects: 0, tags: 0 }, itemsByDay: { today: [], tomorrow: [], dayAfterTomorrow: [] }, recurringItems: [], settings: { opacity: .7 }, memo: { text: '', expanded: false }, lastActiveDate: '2026-10-20' });
 const task = (id, extra = {}) => ({ id, title: id, detail: '', time: null, completed: false, createdAt: 1, projectId: null, tagIds: [], ...extra });
 const payload = (id, extra = {}) => ({ ...task(id), kind: 'one_off', scheduledDate: '2026-10-20', ...extra });

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { newDocument } from '../src/sync-model.js';
+import { newDocument } from '../src/domain/sync-model.js';
 async function boot(page) {
   await page.addInitScript(({ doc }) => {
     let saved = JSON.stringify(doc), enabled = false, peers = [], irohEnabled = true, relayUrl = '';

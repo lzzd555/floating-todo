@@ -1,7 +1,7 @@
 /* Window chrome, native surface/theme sync (macOS Liquid Glass,
  * Windows/Linux theme, iOS/Android status bar & backing color), and Windows desktop mode. */
-import { rgbToHex } from './shared.js';
-import { normalizeOpacity } from './task-actions.js';
+import { rgbToHex } from '../shared.js';
+import { normalizeOpacity } from '../domain/task-actions.js';
 import { createPlatformProfile } from './platform-profile.js';
 
 export function createWindowChromeController({
@@ -154,7 +154,6 @@ export function createWindowChromeController({
         root.dataset.surface = 'flat';
 
         if (applied === 'pending' || applied === 'off') {
-          // Never cache a pending or failed IPC result (including failed native glass removal).
           lastNativeSurfaceKey = null;
           onSurfaceChange();
           if (pendingNativeSurfaceRetry) {
@@ -167,7 +166,6 @@ export function createWindowChromeController({
         }
 
         if (platform.isMac && req.payload.liquidGlass && applied === 'flat') {
-          // Older macOS (< 26) without NSGlassEffectView degrades gracefully to flat shadow.
           nativeGlassUnsupported = true;
           lastNativeSurfaceKey = buildNativeSurfaceRequest().key;
           pendingNativeSurfaceRetry = false;
@@ -191,7 +189,6 @@ export function createWindowChromeController({
       root.dataset.surface = 'flat';
       return;
     }
-    // Wait for desktop window bounds to settle during mode transitions before sizing native glass.
     if (!platform.isMobile && windowUI.transitioning) return;
 
     const req = buildNativeSurfaceRequest();

@@ -1,0 +1,271 @@
+/* ==========================================================================
+   1. Design Tokens & Theme/Surface Overrides (Zero Duplicate Dark Blocks)
+   Typography scale (5 steps): --fs-xs / --fs-sm / --fs-md / --fs-lg / --fs-xl
+   Radius scale (4 core steps): --radius-sm / --radius-control / --radius-card / --radius-sheet
+   ========================================================================== */
+:root {
+  color-scheme: light;
+
+  /* Brand & semantic fills */
+  --accent: #007aff;
+  --accent-rgb: 0, 122, 255;
+  --accent-solid-bg: #0066dc;
+  --green: #28cd41;
+  --green-rgb: 40, 205, 65;
+  --warning-rgb: 255, 149, 0;
+  --danger: #ff3b30;
+  --danger-rgb: 255, 59, 48;
+  --update-dot: #ff6b3d;
+
+  /* Semantic foreground text (WCAG AA >= 4.5:1) */
+  --text: #18233a;
+  --text-secondary: #5c677d;
+  --accent-text: #005ecb;
+  --green-text: #157a34;
+  --warning-text: #a84e00;
+  --danger-text: #d0241c;
+
+  /* Surface & material primitives (Light default) */
+  --panel-top: 252, 253, 255;
+  --panel-bottom: 238, 243, 251;
+  --row-overlay-rgb: var(--panel-top);
+  --opacity: 0.7;
+  --sheet-alpha: 0.92;
+  --panel-blur: none;
+  --sheet-blur: none;
+
+  --row-bg: 255, 255, 255;
+  --row-bg-alpha: 0.48;
+  --row-hover-alpha: 0.72;
+  --row-border-alpha: 0.52;
+
+  --control-bg: 255, 255, 255;
+  --control-alpha: 0.56;
+  --control-hover-alpha: 0.8;
+  --control-stroke: rgba(255, 255, 255, 0.68);
+
+  --border: 255, 255, 255;
+  --border-alpha: 0.72;
+  --divider: rgba(15, 23, 42, 0.08);
+  --outer-ring: rgba(15, 23, 42, 0.11);
+  --inner-highlight: rgba(255, 255, 255, 0.88);
+  --glass-rim: rgba(255, 255, 255, 0.42);
+  --scrim-bg: rgba(10, 15, 26, 0.22);
+  --scrim-blur: none;
+
+  --segment-bg: 15, 23, 42;
+  --segment-alpha: 0.055;
+  --selected-seg: 255, 255, 255;
+  --selected-alpha: 0.94;
+
+  --check-border: rgba(130, 144, 168, 0.54);
+  --switch-track: rgba(120, 130, 148, 0.34);
+  --progress-track: rgba(15, 23, 42, 0.1);
+  --scrollbar-thumb: rgba(120, 132, 152, 0.28);
+  --scrollbar-thumb-hover: rgba(120, 132, 152, 0.48);
+
+  /* Elevation primitives */
+  --shadow: rgba(15, 23, 42, 0.11);
+  --shadow-ambient: rgba(15, 23, 42, 0.05);
+  --row-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 0.5px 0 rgba(255, 255, 255, 0.78);
+  --control-shadow: 0 1px 1.5px rgba(15, 23, 42, 0.03), inset 0 0.5px 0 rgba(255, 255, 255, 0.5);
+  --selected-shadow: 0 1.5px 4px rgba(15, 23, 42, 0.09), 0 0.5px 1px rgba(15, 23, 42, 0.05);
+  --sheet-shadow-color: rgba(15, 23, 42, 0.2);
+  --sheet-shadow-ambient: rgba(15, 23, 42, 0.08);
+
+  /* Derived surface backgrounds & shadows */
+  --surface-bg: linear-gradient(
+    165deg,
+    rgba(var(--panel-top), var(--opacity)),
+    rgba(var(--panel-bottom), calc(var(--opacity) * 0.92))
+  );
+  --sheet-bg: linear-gradient(
+    165deg,
+    rgba(var(--panel-top), var(--sheet-alpha)),
+    rgba(var(--panel-bottom), var(--sheet-alpha))
+  );
+  --surface-shadow:
+    0 4px 10px -3px var(--shadow),
+    0 1px 3px -1px var(--shadow-ambient),
+    0 0 0 0.5px var(--outer-ring),
+    inset 0 1px 0 var(--inner-highlight),
+    inset 0 0 0 0.5px var(--glass-rim);
+  --sheet-shadow:
+    0 18px 42px -8px var(--sheet-shadow-color),
+    0 4px 12px -2px var(--sheet-shadow-ambient),
+    0 0 0 0.5px var(--outer-ring),
+    inset 0 1px 0 var(--inner-highlight);
+
+  /* 4-step radius scale + shell & pill */
+  --panel-inset: 12px;
+  --panel-radius: 24px;
+  --radius-sm: 7px;
+  --radius-control: 9px;
+  --radius-card: 12px;
+  --radius-sheet: 18px;
+  --radius-pill: 999px;
+  --hairline: 1px;
+
+  /* Spacing & 5-step typography scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --fs-xs: 10.5px;
+  --fs-sm: 12px;
+  --fs-md: 13.5px;
+  --fs-lg: 15px;
+  --fs-xl: 16.5px;
+
+  /* Z-index stack */
+  --z-resize: 30;
+  --z-lifted: 35;
+  --z-overlay: 50;
+  --z-menu-mask: 55;
+  --z-menu: 60;
+  --z-popover: 90;
+  --z-drag: 100;
+  --z-confetti: 200;
+  --z-toast: 210;
+
+  /* Motion */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-fast: 0.14s ease;
+  --motion-base: 0.18s ease;
+  --motion-lift: 0.18s var(--ease-spring);
+}
+
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
+  :root {
+    --hairline: 0.5px;
+  }
+}
+
+html[data-theme="system"] {
+  color-scheme: light dark;
+}
+
+/* Dark theme (Glass) — unified explicit dark + JS-resolved system dark */
+html[data-theme="dark"],
+html[data-theme="system"][data-resolved-theme="dark"] {
+  color-scheme: dark;
+  --accent: #0a84ff;
+  --accent-rgb: 10, 132, 255;
+  --accent-solid-bg: #0a6ee0;
+  --green: #30d158;
+  --green-rgb: 48, 209, 88;
+  --warning-rgb: 255, 159, 10;
+  --danger: #ff453a;
+  --danger-rgb: 255, 69, 58;
+
+  --text: #eef2fb;
+  --text-secondary: #a6b2c9;
+  --accent-text: #64b5ff;
+  --green-text: #4ae06d;
+  --warning-text: #ffb84d;
+  --danger-text: #ff7369;
+
+  --panel-top: 28, 32, 42;
+  --panel-bottom: 18, 21, 29;
+  --sheet-alpha: 0.94;
+
+  --row-bg-alpha: 0.062;
+  --row-hover-alpha: 0.11;
+  --row-border-alpha: 0.1;
+  --row-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 0.5px 0 rgba(255, 255, 255, 0.08);
+
+  --control-alpha: 0.085;
+  --control-hover-alpha: 0.145;
+  --control-stroke: rgba(255, 255, 255, 0.12);
+  --control-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.18), inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+
+  --border-alpha: 0.13;
+  --divider: rgba(255, 255, 255, 0.09);
+  --outer-ring: rgba(0, 0, 0, 0.54);
+  --inner-highlight: rgba(255, 255, 255, 0.15);
+  --glass-rim: rgba(255, 255, 255, 0.06);
+
+  --segment-bg: 255, 255, 255;
+  --segment-alpha: 0.07;
+  --selected-alpha: 0.17;
+  --selected-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+
+  --progress-track: rgba(255, 255, 255, 0.12);
+  --scrollbar-thumb: rgba(160, 174, 198, 0.28);
+  --scrollbar-thumb-hover: rgba(160, 174, 198, 0.48);
+
+  --shadow: rgba(0, 0, 0, 0.3);
+  --shadow-ambient: rgba(0, 0, 0, 0.16);
+  --sheet-shadow-color: rgba(0, 0, 0, 0.56);
+  --sheet-shadow-ambient: rgba(0, 0, 0, 0.32);
+}
+
+/* Flat surface (Windows / non-macOS default & macOS < 26 fallback) */
+html[data-surface="flat"] {
+  --panel-top: 252, 252, 253;
+  --panel-bottom: 252, 252, 253;
+  --sheet-alpha: 0.98;
+  --panel-blur: none;
+  --sheet-blur: none;
+  --scrim-bg: rgba(15, 23, 42, 0.22);
+  --scrim-blur: none;
+
+  --surface-bg: rgba(var(--panel-top), var(--opacity));
+  --sheet-bg: rgba(var(--panel-top), var(--sheet-alpha));
+
+  --row-bg: 15, 23, 42;
+  --row-bg-alpha: 0.024;
+  --row-hover-alpha: 0.052;
+  --row-border-alpha: 0.065;
+  --row-shadow: none;
+
+  --control-bg: 15, 23, 42;
+  --control-alpha: 0.036;
+  --control-hover-alpha: 0.074;
+  --control-stroke: rgba(15, 23, 42, 0.085);
+  --control-shadow: none;
+
+  --border: 15, 23, 42;
+  --border-alpha: 0.095;
+  --divider: rgba(15, 23, 42, 0.075);
+  --outer-ring: rgba(15, 23, 42, 0.06);
+  --inner-highlight: transparent;
+  --glass-rim: transparent;
+
+  --segment-bg: 15, 23, 42;
+  --segment-alpha: 0.048;
+  --selected-alpha: 0.98;
+  --selected-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 0 0 0.5px rgba(15, 23, 42, 0.05);
+
+  --shadow: rgba(15, 23, 42, 0.11);
+  --shadow-ambient: rgba(15, 23, 42, 0.06);
+  --sheet-shadow-color: rgba(15, 23, 42, 0.18);
+  --sheet-shadow-ambient: rgba(15, 23, 42, 0.08);
+  --surface-shadow:
+    0 4px 10px -3px var(--shadow),
+    0 1px 3px -1px var(--shadow-ambient);
+}
+
+html[data-surface="flat"][data-theme="dark"],
+html[data-surface="flat"][data-theme="system"][data-resolved-theme="dark"] {
+  --panel-top: 24, 25, 30;
+  --panel-bottom: 24, 25, 30;
+  --row-bg: 255, 255, 255;
+  --row-bg-alpha: 0.042;
+  --row-hover-alpha: 0.08;
+  --control-bg: 255, 255, 255;
+  --control-alpha: 0.056;
+  --control-hover-alpha: 0.1;
+  --control-stroke: rgba(255, 255, 255, 0.09);
+  --border: 255, 255, 255;
+  --divider: rgba(255, 255, 255, 0.08);
+  --outer-ring: rgba(0, 0, 0, 0.45);
+  --segment-bg: 255, 255, 255;
+  --segment-alpha: 0.06;
+  --selected-alpha: 0.135;
+  --selected-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow: rgba(0, 0, 0, 0.32);
+  --shadow-ambient: rgba(0, 0, 0, 0.18);
+  --sheet-shadow-color: rgba(0, 0, 0, 0.6);
+  --sheet-shadow-ambient: rgba(0, 0, 0, 0.34);
+}

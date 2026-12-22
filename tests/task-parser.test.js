@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTime, parseQuickInput, formatDateLabel } from '../src/task-parser.js';
+import { parseTime, parseQuickInput, formatDateLabel } from '../src/domain/task-parser.js';
 import { esc, linkify, hexToRgb, rgbToHex } from '../src/shared.js';
 
 test('parseTime parses 24h and Chinese expressions accurately', () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectPlatform, applyPlatformClasses, createPlatformBridge } from '../src/platform.js';
+import { detectPlatform, applyPlatformClasses, createPlatformBridge } from '../src/platform/platform.js';
 
 test('detectPlatform identifies macOS, Windows, Android, iOS, iPadOS desktop-UA, Linux, and Web', () => {
   const mac = detectPlatform({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 });

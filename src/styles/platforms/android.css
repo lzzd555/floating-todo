@@ -1,0 +1,162 @@
+/* ==========================================================================
+   Platform: Android Material 3 (Tonal surfaces, pill controls, M3 dialogs & Snackbar)
+   ========================================================================== */
+html[data-platform-style="android-material"] {
+  --accent: #0b57d0;
+  --accent-rgb: 11, 87, 208;
+  --accent-solid-bg: #0b57d0;
+  --accent-text: #0b57d0;
+
+  --panel-top: 253, 252, 255;
+  --panel-bottom: 248, 249, 253;
+  --row-bg: 239, 242, 249;
+  --control-bg: 234, 238, 247;
+  --control-stroke: transparent;
+  --border: 220, 225, 236;
+  --border-alpha: 0;
+  --divider: rgba(25, 28, 32, 0.08);
+  --row-shadow: none;
+  --selected-shadow: none;
+  --segment-bg: 11, 87, 208;
+  --segment-alpha: 0.07;
+  --selected-seg: 211, 227, 253;
+  --selected-alpha: 1;
+  --radius-card: 16px;
+  --radius-control: 14px;
+  --m3-snackbar-bg: #2f3136;
+  --m3-snackbar-fg: #f1f3f4;
+  --m3-snackbar-action: #a8c7fa;
+}
+
+html[data-platform-style="android-material"][data-theme="dark"],
+html[data-platform-style="android-material"][data-theme="system"][data-resolved-theme="dark"] {
+  --accent: #a8c7fa;
+  --accent-rgb: 168, 199, 250;
+  --accent-solid-bg: #0842a0;
+  --accent-text: #a8c7fa;
+
+  --panel-top: 17, 19, 24;
+  --panel-bottom: 17, 19, 24;
+  --row-bg: 29, 32, 38;
+  --control-bg: 36, 40, 48;
+  --control-stroke: transparent;
+  --divider: rgba(255, 255, 255, 0.08);
+  --segment-bg: 168, 199, 250;
+  --segment-alpha: 0.1;
+  --selected-seg: 38, 66, 108;
+  --selected-alpha: 1;
+  --m3-snackbar-bg: #e3e2e6;
+  --m3-snackbar-fg: #1f2024;
+  --m3-snackbar-action: #0b57d0;
+}
+
+html[data-platform-style="android-material"] .row {
+  border-color: transparent;
+  border-radius: var(--radius-card);
+  transition: background 0.12s ease, transform 0.1s ease;
+}
+
+html[data-platform-style="android-material"] .row:active {
+  transform: scale(0.99);
+  filter: brightness(0.97);
+}
+
+html[data-platform-style="android-material"] .day-picker {
+  border: none;
+  border-radius: var(--radius-pill);
+  padding: 4px;
+}
+
+html[data-platform-style="android-material"] .day-seg {
+  border-radius: var(--radius-pill);
+}
+
+html[data-platform-style="android-material"] .filter-chip {
+  border: none;
+  border-radius: var(--radius-pill);
+}
+
+html[data-platform-style="android-material"] .switch,
+html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch {
+  width: 46px;
+  height: 26px;
+  border: 2px solid var(--text-secondary);
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-platform-style="android-material"] .switch.on,
+html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+html[data-platform-style="android-material"] .switch::after,
+html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch::after {
+  width: 14px;
+  height: 14px;
+  top: 4px;
+  left: 4px;
+  background: var(--text-secondary);
+  box-shadow: none;
+}
+
+html[data-platform-style="android-material"] .switch.on::after,
+html[data-platform-style="android-material"] input[type="checkbox"].toggle-switch:checked::after {
+  width: 18px;
+  height: 18px;
+  top: 2px;
+  left: 2px;
+  background: #fff;
+  transform: translateX(20px);
+}
+
+html[data-platform-style="android-material"] .overlay {
+  align-items: center;
+  justify-content: center;
+  padding:
+    calc(16px + var(--safe-top))
+    calc(16px + var(--safe-right))
+    calc(16px + max(var(--safe-bottom), var(--mobile-keyboard-inset, 0px)))
+    calc(16px + var(--safe-left));
+}
+
+html[data-platform-style="android-material"] .settings,
+html[data-platform-style="android-material"] .sync-settings,
+html[data-platform-style="android-material"] .category-panel {
+  border-radius: 28px;
+  max-height: min(84dvh, calc(var(--mobile-visual-height, 100dvh) - var(--safe-top) - 32px));
+  background: rgb(var(--row-bg));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+html[data-platform-style="android-material"] .modal-header {
+  padding: 18px 20px 12px;
+}
+
+html[data-platform-style="android-material"] .modal-body {
+  padding: 14px 20px 20px;
+}
+
+html[data-platform-style="android-material"] .modal-footer.sticky-footer {
+  padding: 12px 20px 18px;
+}
+
+html[data-platform-style="android-material"] .classification-notice {
+  background: var(--m3-snackbar-bg);
+  color: var(--m3-snackbar-fg);
+  border-color: transparent;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+html[data-platform-style="android-material"] .classification-notice .toast-action,
+html[data-platform-style="android-material"] .classification-notice button[data-class-ui="clear"] {
+  color: var(--m3-snackbar-action);
+  background: transparent;
+}
+
+html[data-platform-style="android-material"] .classification-notice .toast-close {
+  color: var(--m3-snackbar-fg);
+  opacity: 0.78;
+}

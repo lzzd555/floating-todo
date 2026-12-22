@@ -1,6 +1,6 @@
-/* Unified accessible modal/overlay manager with Escape handling,
- * Tab focus trapping, focus restoration, and Android Back support. */
-import { esc } from './shared.js';
+/* Unified accessible modal/overlay manager with Sticky Header, Scrollable Body,
+ * Sticky Footer, Escape handling, Tab focus trapping, focus restoration, and Android Back support. */
+import { esc } from '../shared.js';
 
 const stack = [];
 let keyListenerAttached = false;
@@ -23,7 +23,6 @@ function syncKeyListener() {
 }
 
 export function hasOpenModal() {
-  // Prune any overlays removed directly outside close().
   for (let i = stack.length - 1; i >= 0; i--) {
     if (!stack[i].overlay.isConnected) {
       const [removed] = stack.splice(i, 1);
@@ -45,7 +44,6 @@ export function closeAllModals({ excludeSelector = null, restoreFocus = false } 
     if (excludeSelector && stack[i].overlay.matches(excludeSelector)) continue;
     stack[i].close({ restoreFocus });
   }
-  // Clean up any unmanaged overlays as a safety net.
   document.querySelectorAll('.overlay').forEach((el) => {
     if (excludeSelector && el.matches(excludeSelector)) return;
     el.remove();
@@ -65,6 +63,7 @@ export function openModal({
   closeBtnClass = 'icon-btn sm',
   bodyWrapperAttr = '',
   footerHtml = '',
+  stickyFooter = false,
   exclusive = true,
   autoFocus = true,
   onClose = null,
@@ -79,7 +78,9 @@ export function openModal({
     : '';
   const bodyAttr = bodyWrapperAttr ? ` ${bodyWrapperAttr}` : '';
   const bodyContent = `<div class="modal-body"${bodyAttr}>${bodyHtml}</div>`;
-  const footerContent = footerHtml ? `<div class="modal-footer">${footerHtml}</div>` : '';
+  const footerClass = stickyFooter ? 'modal-footer sticky-footer' : 'modal-footer';
+  const footerContent = footerHtml ? `<div class="${footerClass}">${footerHtml}</div>` : '';
+
   overlay.innerHTML = `<section class="${panelClass}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="${headerClass} modal-header">${backButton}<h2>${esc(title)}</h2><button type="button" class="${closeBtnClass}" ${closeAttr} aria-label="关闭">×</button></div>
     ${bodyContent}

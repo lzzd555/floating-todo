@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { writeFile, mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { newDocument, writeRevision, mergeRevisions, conflicts, resolveConflict, currentEntities, digest } from '../src/sync-model.js';
+import { newDocument, writeRevision, mergeRevisions, conflicts, resolveConflict, currentEntities, digest } from '../src/domain/sync-model.js';
 const binary = process.argv[2]; if (!binary) throw new Error('native bridge binary required');
 const children = [], clients = [];
 const wait = ms => new Promise(r => setTimeout(r, ms));
