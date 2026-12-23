@@ -5,9 +5,38 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      attach_android_run_id:
+        description: "Optional: attach android-release APK from an existing run ID to an existing draft release"
+        type: string
+        required: false
+        default: ""
+      attach_tag:
+        description: "Target release tag when attach_android_run_id is set (e.g. v0.5.0-rc.1)"
+        type: string
+        required: false
+        default: ""
 
 jobs:
+  attach-android-artifact:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.attach_android_run_id != '' && inputs.attach_tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Download android-release artifact and upload to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.attach_android_run_id }}" -n android-release -D mobile-assets --repo "${{ github.repository }}"
+          for f in mobile-assets/*.apk; do
+            [ -f "$f" ] && gh release upload "${{ inputs.attach_tag }}" "$f" --repo "${{ github.repository }}" --clobber
+          done
+
   tests-linux:
+    if: ${{ inputs.attach_android_run_id == '' }}
     uses: ./.github/workflows/tests.yml
     with:
       scope: linux
@@ -15,6 +44,7 @@ jobs:
       contents: read
 
   tests-macos-ios:
+    if: ${{ inputs.attach_android_run_id == '' }}
     uses: ./.github/workflows/tests.yml
     with:
       scope: macos-ios
