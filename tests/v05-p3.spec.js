@@ -42,7 +42,7 @@ test('Phase 3: Settings title, no emoji tips wall, direct category creation, and
         invoke: async (name, args = {}) => {
           if (name === 'storage_load') return saved;
           if (name === 'storage_save') { saved = args.json; return (args.expectedGeneration || 0) + 1; }
-          if (name === 'installed_version') return '0.5.0-alpha.1';
+          if (name === 'installed_version') return '0.5.0-rc.1';
           if (name === 'set_window_surface') return { applied: false };
           return null;
         },

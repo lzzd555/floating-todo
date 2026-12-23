@@ -200,14 +200,23 @@ jobs:
 
           conf = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
           raw_ver = str(conf["version"]).strip()
-          m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z]*(\d+))?", raw_ver)
+          m = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:-([a-zA-Z]+)\.?(\d+))?$", raw_ver)
           if not m:
               raise SystemExit(f"Unsupported version format: {raw_ver}")
           major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
-          rc = int(m.group(4)) if m.group(4) is not None else 99
+          channel = (m.group(4) or "").lower()
+          num = int(m.group(5)) if m.group(5) is not None else 0
+          if not channel:
+              suffix = 99
+          elif channel.startswith("alpha"):
+              suffix = 1 + min(num, 28)
+          elif channel.startswith("beta"):
+              suffix = 30 + min(num, 29)
+          else:
+              suffix = 60 + min(num, 38)
           short_ver = f"{major}.{minor}.{patch}"
-          # Monotonic numeric build version: stable (rc=99) always sorts above prereleases.
-          build_ver = str(major * 1000000 + minor * 10000 + patch * 100 + min(rc, 99))
+          # Monotonic numeric build version: alpha (1-29) < beta (30-59) < rc (60-98) < stable (99).
+          build_ver = str(major * 1000000 + minor * 10000 + patch * 100 + suffix)
 
           for rel in [
               "src-tauri/gen/apple/floating-todo_iOS/Info.plist",
@@ -289,8 +298,8 @@ jobs:
           for f in mobile-assets/*.apk mobile-assets/*.ipa; do
             [ -f "$f" ] && gh release upload "$tag" "$f" --repo "${{ github.repository }}" --clobber
           done
-          gh api "repos/${{ github.repository }}/releases/tags/$tag" \
-            --jq '.assets[] | "\(.id) \(.name)"' | while read -r id name; do
+          gh api "repos/${{ github.repository }}/releases?per_page=20" \
+            --jq ".[] | select(.tag_name == \"$tag\") | .assets[] | \"\(.id) \(.name)\"" | while read -r id name; do
             case "$name" in
               floating.todo_*|"floating todo_"*) gh api -X PATCH "repos/${{ github.repository }}/releases/assets/$id" \
                     -f name="floating-todo_${name#*_}" && echo "renamed $name -> floating-todo_${name#*_}" ;;
@@ -340,4 +349,8 @@ jobs:
           print("Generated update-manifest.json with platforms:", list(platforms.keys()))
           PY
           gh release upload "$tag" update-manifest.json --repo "${{ github.repository }}" --clobber
-          gh release edit "$tag" --repo "${{ github.repository }}" --draft=false
+          if [[ "$tag" == *-* ]]; then
+            gh release edit "$tag" --repo "${{ github.repository }}" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$tag" --repo "${{ github.repository }}" --draft=false --prerelease=false --latest
+          fi
