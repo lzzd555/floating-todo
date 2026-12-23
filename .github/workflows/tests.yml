@@ -5,12 +5,22 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      run_linux:
+        type: boolean
+        required: false
+        default: true
+      run_macos_ios:
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   test:
+    if: ${{ github.event_name != 'workflow_call' || inputs.run_linux }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +42,7 @@ jobs:
           retention-days: 7
 
   native-lan:
+    if: ${{ github.event_name != 'workflow_call' || inputs.run_linux }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -40,6 +51,7 @@ jobs:
       - run: cargo test --manifest-path crates/lan-sync/Cargo.toml --locked
 
   native-macos-ios:
+    if: ${{ github.event_name != 'workflow_call' || inputs.run_macos_ios }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

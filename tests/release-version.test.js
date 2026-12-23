@@ -60,4 +60,10 @@ test('release.yml handles dotted prerelease tags (-rc.1) for iOS build numbers a
   assert.ok(beta1.buildVer < rc1.buildVer);
   assert.ok(rc1.buildVer < rc2.buildVer);
   assert.ok(rc2.buildVer < stable.buildVer);
+
+  // Release decoupling: Windows & Android depend only on Linux gates (not blocked by macOS runner queue)
+  assert.match(releaseYml, /release-windows:\s*\n\s*needs:\s*\[tests-linux\]/);
+  assert.match(releaseYml, /release-android:\s*\n\s*needs:\s*\[tests-linux\]/);
+  assert.match(releaseYml, /release-macos:\s*\n\s*needs:\s*\[tests-linux,\s*tests-macos-ios\]/);
+  assert.match(releaseYml, /release-ios:\s*\n\s*needs:\s*\[tests-linux,\s*tests-macos-ios\]/);
 });

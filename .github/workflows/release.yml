@@ -7,26 +7,84 @@ on:
   workflow_dispatch:
 
 jobs:
-  tests:
+  tests-linux:
     uses: ./.github/workflows/tests.yml
+    with:
+      run_linux: true
+      run_macos_ios: false
     permissions:
       contents: read
 
-  release:
-    needs: tests
+  tests-macos-ios:
+    uses: ./.github/workflows/tests.yml
+    with:
+      run_linux: false
+      run_macos_ios: true
+    permissions:
+      contents: read
+
+  release-windows:
+    needs: [tests-linux]
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
+
+      - name: Build and release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: "floating todo ${{ github.ref_name }}"
+          releaseBody: "下载下方对应平台安装包。macOS 首次打开若提示「已损坏」或「身份不明的开发者」，请见 README 的安装说明。Windows 首次运行若被 SmartScreen 拦截，点「更多信息 → 仍要运行」即可。"
+          releaseDraft: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          retention-days: 7
+
+      - name: Windows application smoke test
+        run: ./tests/native-smoke.ps1 -Executable src-tauri/target/release/floating-todo.exe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-smoke
+          path: test-results/native/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-macos:
+    needs: [tests-linux, tests-macos-ios]
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: "macos-latest"
-            args: "--target aarch64-apple-darwin"
-          - platform: "macos-latest"
-            args: "--target x86_64-apple-darwin"
-          - platform: "windows-latest"
-            args: ""
-    runs-on: ${{ matrix.platform }}
+          - args: "--target aarch64-apple-darwin"
+          - args: "--target x86_64-apple-darwin"
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -38,7 +96,7 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Install frontend dependencies
         run: npm ci
@@ -59,24 +117,11 @@ jobs:
           args: ${{ matrix.args }}
 
       - name: Verify application inside macOS installer
-        if: matrix.platform == 'macos-latest'
         shell: bash
         run: bash scripts/verify-macos-dmg.sh src-tauri/target
 
-      - name: Windows application smoke test
-        if: matrix.platform == 'windows-latest'
-        run: ./tests/native-smoke.ps1 -Executable src-tauri/target/release/floating-todo.exe
-
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.platform == 'windows-latest'
-        with:
-          name: windows-native-smoke
-          path: test-results/native/
-          if-no-files-found: ignore
-          retention-days: 7
-
   release-android:
-    needs: tests
+    needs: [tests-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -173,7 +218,7 @@ jobs:
           retention-days: 7
 
   release-ios:
-    needs: tests
+    needs: [tests-linux, tests-macos-ios]
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -273,7 +318,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [release, release-android, release-ios]
+    needs: [release-windows, release-macos, release-android, release-ios]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -290,20 +335,13 @@ jobs:
           path: mobile-assets
         continue-on-error: true
 
-      - name: Upload mobile packages, normalize installer filenames and publish
+      - name: Upload mobile packages, generate update manifest and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${{ github.ref_name }}"
           for f in mobile-assets/*.apk mobile-assets/*.ipa; do
             [ -f "$f" ] && gh release upload "$tag" "$f" --repo "${{ github.repository }}" --clobber
-          done
-          gh api "repos/${{ github.repository }}/releases?per_page=20" \
-            --jq ".[] | select(.tag_name == \"$tag\") | .assets[] | \"\(.id) \(.name)\"" | while read -r id name; do
-            case "$name" in
-              floating.todo_*|"floating todo_"*) gh api -X PATCH "repos/${{ github.repository }}/releases/assets/$id" \
-                    -f name="floating-todo_${name#*_}" && echo "renamed $name -> floating-todo_${name#*_}" ;;
-            esac
           done
           mkdir -p manifest-assets
           gh release download "$tag" --repo "${{ github.repository }}" \
