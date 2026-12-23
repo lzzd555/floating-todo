@@ -10,16 +10,14 @@ jobs:
   tests-linux:
     uses: ./.github/workflows/tests.yml
     with:
-      run_linux: true
-      run_macos_ios: false
+      scope: linux
     permissions:
       contents: read
 
   tests-macos-ios:
     uses: ./.github/workflows/tests.yml
     with:
-      run_linux: false
-      run_macos_ios: true
+      scope: macos-ios
     permissions:
       contents: read
 

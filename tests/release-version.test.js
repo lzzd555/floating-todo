@@ -62,6 +62,9 @@ test('release.yml handles dotted prerelease tags (-rc.1) for iOS build numbers a
   assert.ok(rc2.buildVer < stable.buildVer);
 
   // Release decoupling: Windows & Android depend only on Linux gates (not blocked by macOS runner queue)
+  const testsYml = readFileSync(new URL('../.github/workflows/tests.yml', import.meta.url), 'utf8');
+  assert.ok(testsYml.includes("inputs.scope != 'linux'"), 'tests.yml skips native-macos-ios when scope=linux');
+  assert.ok(testsYml.includes("inputs.scope != 'macos-ios'"), 'tests.yml skips Linux jobs when scope=macos-ios');
   assert.match(releaseYml, /release-windows:\s*\n\s*needs:\s*\[tests-linux\]/);
   assert.match(releaseYml, /release-android:\s*\n\s*needs:\s*\[tests-linux\]/);
   assert.match(releaseYml, /release-macos:\s*\n\s*needs:\s*\[tests-linux,\s*tests-macos-ios\]/);
