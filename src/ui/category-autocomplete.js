@@ -34,7 +34,8 @@ export function createCategoryAutocomplete({ getState }) {
     if (!composer) return;
     const r = composer.getBoundingClientRect();
     const preview = composer.nextElementSibling;
-    const inQuick = Boolean(composer.closest('.quick-capture'));
+    const quickCard = composer.closest('.quick-capture');
+    const inQuick = Boolean(quickCard);
     const hasVisiblePreview = Boolean(preview?.classList.contains('classification-preview') && !preview.hidden);
     const anchorBottom = inQuick && hasVisiblePreview ? preview.getBoundingClientRect().bottom : r.bottom;
     const vv = window.visualViewport;
@@ -42,9 +43,32 @@ export function createCategoryAutocomplete({ getState }) {
     const viewHeight = Math.round(vv?.height || innerHeight);
     const above = r.top - viewTop - 12;
     const below = viewTop + viewHeight - anchorBottom - 12;
-    const up = inQuick ? below < 60 && above > below : above >= Math.min(220, below);
+
     popup.style.width = `${Math.min(Math.max(220, r.width), innerWidth - 24)}px`;
     popup.style.left = `${Math.max(12, Math.min(r.left, innerWidth - popup.offsetWidth - 12))}px`;
+
+    if (inQuick && quickCard) {
+      const cardBottom = quickCard.getBoundingClientRect().bottom;
+      const belowCard = viewTop + viewHeight - cardBottom - 10;
+      if (belowCard >= 72) {
+        popup.style.maxHeight = `${Math.min(220, belowCard)}px`;
+        popup.style.top = `${cardBottom + 6}px`;
+        return;
+      }
+      const footer = quickCard.querySelector('.quick-footer');
+      const spaceAboveFooter = footer ? footer.getBoundingClientRect().top - anchorBottom - 8 : below;
+      if (spaceAboveFooter >= 52) {
+        popup.style.maxHeight = `${Math.min(200, spaceAboveFooter)}px`;
+        popup.style.top = `${anchorBottom + 4}px`;
+        return;
+      }
+      // Flip above quick-input so the autocomplete list never covers .quick-footer / submit button.
+      popup.style.maxHeight = `${Math.max(44, Math.min(180, above))}px`;
+      popup.style.top = `${Math.max(viewTop + 8, r.top - popup.offsetHeight - 6)}px`;
+      return;
+    }
+
+    const up = above >= Math.min(220, below);
     popup.style.maxHeight = `${Math.max(60, Math.min(250, up ? above : below))}px`;
     popup.style.top = up
       ? `${Math.max(viewTop + 8, r.top - popup.offsetHeight - 6)}px`
@@ -165,13 +189,14 @@ export function createCategoryAutocomplete({ getState }) {
     }
   };
   const onDocFocusIn = (e) => { if (!isComposer(e.target) && !e.target.closest('.category-suggestions')) close(); };
+  const onWinResize = () => { if (popup && input?.isConnected) positionPopup(); else close(); };
 
   document.addEventListener('input', onDocInput);
   document.addEventListener('compositionstart', onCompositionStart);
   document.addEventListener('compositionend', onCompositionEnd);
   document.addEventListener('keyup', onDocKeyup);
   document.addEventListener('keydown', onDocKeydownCapture, true);
-  window.addEventListener('resize', close);
+  window.addEventListener('resize', onWinResize);
   document.addEventListener('focusin', onDocFocusIn);
 
   function afterRender({ preserveAutocomplete = false } = {}) {
@@ -191,7 +216,7 @@ export function createCategoryAutocomplete({ getState }) {
     document.removeEventListener('compositionend', onCompositionEnd);
     document.removeEventListener('keyup', onDocKeyup);
     document.removeEventListener('keydown', onDocKeydownCapture, true);
-    window.removeEventListener('resize', close);
+    window.removeEventListener('resize', onWinResize);
     document.removeEventListener('focusin', onDocFocusIn);
   }
 

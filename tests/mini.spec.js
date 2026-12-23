@@ -273,8 +273,21 @@ test('quick capture retains draft, validates empty parsed titles and protects IM
   await expect(page.locator('[data-act="quick-submit"]')).toBeDisabled();
   await page.locator('#quick-input').fill('保留的草稿');
   await page.locator('#quick-input').press('Escape'); await mode(page, 'mini');
-  await page.locator('.mini-add').click(); await expect(page.locator('#quick-input')).toHaveValue('保留的草稿');
+  await page.locator('.mini-add').click();
+  await mode(page, 'quick');
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(242);
+  await expect(page.locator('#quick-input')).toHaveValue('保留的草稿');
   await page.locator('#quick-input').fill('明天 15:00 +工作 #重要 #评审');
+  await expect(page.locator('.category-suggestions')).toBeVisible();
+  const popupBox = await page.locator('.category-suggestions').boundingBox();
+  const submitBefore = await page.locator('[data-act="quick-submit"]').boundingBox();
+  expect(popupBox).toBeTruthy();
+  const overlapsSubmit =
+    popupBox.x < submitBefore.x + submitBefore.width &&
+    popupBox.x + popupBox.width > submitBefore.x &&
+    popupBox.y < submitBefore.y + submitBefore.height &&
+    popupBox.y + popupBox.height > submitBefore.y;
+  expect(overlapsSubmit).toBe(false);
   await page.locator('[data-act="quick-submit"]').click();
   await expect(page.locator('.quick-error')).toHaveText('请填写任务标题');
   const submit = await page.locator('[data-act="quick-submit"]').boundingBox();
