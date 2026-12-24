@@ -72,6 +72,10 @@ html[data-surface="flat"][data-shadow="off"] .panel {
   padding: 1px 2px 0;
 }
 
+.header .titles {
+  min-width: 0;
+}
+
 .header .titles h1 {
   font-size: var(--fs-xl);
   font-weight: 700;
@@ -82,9 +86,15 @@ html[data-surface="flat"][data-shadow="off"] .panel {
 .header .titles p {
   font-size: var(--fs-sm);
   font-weight: 500;
+  line-height: 16px;
+  min-height: 16px;
   color: var(--text-secondary);
   margin-top: 2px;
   letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 .header .spacer {

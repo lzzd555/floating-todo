@@ -83,6 +83,25 @@ export function buildFloatingHtml({ state, mode, quickDraft, quickDay, quickErro
   </section>` : ''}`;
 }
 
+export function formatHeaderSummary({
+  day,
+  total,
+  incomplete,
+  hasFilters = false,
+  visibleTotal = total,
+  visibleIncomplete = incomplete,
+}) {
+  const dayLabel = DAY_TITLE[day] || DAY_TITLE.today;
+  if (hasFilters) {
+    if (visibleIncomplete > 0) return `${dayLabel}筛选 ${visibleIncomplete} 项`;
+    if (visibleTotal > 0) return `${dayLabel}筛选已全部完成`;
+    return `${dayLabel}无匹配待办`;
+  }
+  if (incomplete > 0) return `${dayLabel} ${incomplete} 项`;
+  if (total > 0) return `${dayLabel}已全部完成`;
+  return `${dayLabel}暂无待办`;
+}
+
 export function buildPanelHtml({
   state,
   today,
@@ -99,15 +118,26 @@ export function buildPanelHtml({
   const day = compact ? 'today' : state.selectedDay;
   const recurring = state.recurringItems.filter(classificationUI.filtered);
   const showRecurring = day === 'today' && (recurring.length > 0 || recurringComposerOpen);
-  const cnt = incompleteCount(state);
+  const allDayItems = dayItems(state, day);
+  const cnt = incompleteCount(state, day);
+  const hasFilter = classificationUI.hasFilters();
+  const list = allDayItems.filter(classificationUI.filtered);
   const showMiniBar = platformProfile ? Boolean(platformProfile.capabilities.miniBar) : !isMobile;
   const rowActionMode = platformProfile?.interaction?.rowActionMode || (isMobile ? 'menu-only' : 'hover-overlay');
   let html = '';
 
   if (!compact) {
-    const sub = cnt > 0 ? `<p>${DAY_TITLE[state.selectedDay]} ${cnt} 项</p>` : '';
+    const visibleIncomplete = hasFilter ? list.filter((it) => !it.completed).length : cnt;
+    const sub = formatHeaderSummary({
+      day: state.selectedDay,
+      total: allDayItems.length,
+      incomplete: cnt,
+      hasFilters: hasFilter,
+      visibleTotal: list.length,
+      visibleIncomplete,
+    });
     html += `<div class="header">
-      <div class="titles"><h1>悬浮待办</h1>${sub}</div>
+      <div class="titles"><h1>悬浮待办</h1><p>${esc(sub)}</p></div>
       <div class="spacer"></div>
       ${showMiniBar ? `<button type="button" class="count-pill ${cnt === 0 ? 'zero' : ''}" data-act="collapse" title="收起为悬浮栏" aria-label="${cnt} 项待办，收起为悬浮栏">${cnt > 99 ? '99+' : cnt}</button>` : ''}
       <button type="button" class="icon-btn" data-act="settings" title="设置" aria-label="设置">${ICONS.gear}</button>
@@ -156,9 +186,7 @@ export function buildPanelHtml({
     html += '</div>';
   }
 
-  const list = dayItems(state, day).filter(classificationUI.filtered);
   if (list.length === 0) {
-    const hasFilter = classificationUI.hasFilters();
     const a = hasFilter
       ? '没有匹配待办'
       : showRecurring

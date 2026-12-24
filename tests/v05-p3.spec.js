@@ -12,8 +12,8 @@ test('Phase 3: clean empty state, contextual placeholder, pill clear-filter butt
   const bootReady = await page.evaluate(() => Array.isArray(window.__pendingDeepLinks));
   expect(bootReady).toBe(true);
 
-  // Empty state omits redundant subtitle and slogan, hides filter bar, shows contextual placeholder
-  await expect(page.locator('.header .titles p')).toHaveCount(0);
+  // Empty state keeps unified header subtitle, hides filter bar, shows contextual placeholder
+  await expect(page.locator('.header .titles p')).toHaveText('今天暂无待办');
   await expect(page.locator('.filter-bar')).toHaveCount(0);
   await expect(page.locator('.empty .a')).toHaveText('今天暂无待办');
   await expect(page.locator('.empty .b')).toHaveCount(0);
@@ -26,11 +26,81 @@ test('Phase 3: clean empty state, contextual placeholder, pill clear-filter butt
   await expect(page.locator('.header .titles p')).toHaveText('今天 1 项');
   await page.locator('[data-class-ui="filter-projects"]').click();
   await page.locator('[data-filter-project="none"]').click();
+  await expect(page.locator('.header .titles p')).toHaveText('今天无匹配待办');
   await expect(page.locator('.empty .a')).toHaveText('没有匹配待办');
   await expect(page.locator('.empty-clear-btn')).toBeVisible();
   await page.locator('.empty-clear-btn').click();
+  await expect(page.locator('.header .titles p')).toHaveText('今天 1 项');
   await expect(page.locator('.row .title')).toHaveText('整理周报');
   expect(consoleIssues).toEqual([]);
+});
+
+test('header height and content top stay fixed (0px delta) when switching between populated and empty days on desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 340, height: 560 });
+  await page.goto('/');
+
+  const measureLayout = () =>
+    page.evaluate(() => {
+      const header = document.querySelector('.header')?.getBoundingClientRect();
+      const dayPicker = document.querySelector('.day-picker')?.getBoundingClientRect();
+      const content = document.querySelector('.list, .empty')?.getBoundingClientRect();
+      const composer = document.querySelector('.main-composer')?.getBoundingClientRect();
+      return {
+        headerHeight: header?.height ?? 0,
+        dayPickerTop: dayPicker?.top ?? 0,
+        contentTop: content?.top ?? 0,
+        composerTop: composer?.top ?? 0,
+      };
+    });
+
+  await expect(page.locator('.header .titles p')).toHaveText('今天暂无待办');
+  const emptyToday = await measureLayout();
+
+  await page.locator('#main-input').fill('核对本周发布清单');
+  await page.locator('#main-input').press('Enter');
+  await expect(page.locator('.header .titles p')).toHaveText('今天 1 项');
+  const populatedToday = await measureLayout();
+
+  expect(populatedToday.headerHeight).toBe(emptyToday.headerHeight);
+  expect(populatedToday.dayPickerTop).toBe(emptyToday.dayPickerTop);
+  expect(populatedToday.contentTop).toBe(emptyToday.contentTop);
+  expect(populatedToday.composerTop).toBe(emptyToday.composerTop);
+
+  // Switch to empty tomorrow and day-after-tomorrow, then back to populated today
+  await page.locator('[data-act="day"][data-day="tomorrow"]').click();
+  await expect(page.locator('.header .titles p')).toHaveText('明天暂无待办');
+  const emptyTomorrow = await measureLayout();
+  expect(emptyTomorrow.headerHeight).toBe(populatedToday.headerHeight);
+  expect(emptyTomorrow.dayPickerTop).toBe(populatedToday.dayPickerTop);
+  expect(emptyTomorrow.contentTop).toBe(populatedToday.contentTop);
+
+  await page.locator('[data-act="day"][data-day="dayAfterTomorrow"]').click();
+  await expect(page.locator('.header .titles p')).toHaveText('后天暂无待办');
+  const emptyDayAfter = await measureLayout();
+  expect(emptyDayAfter.headerHeight).toBe(populatedToday.headerHeight);
+  expect(emptyDayAfter.dayPickerTop).toBe(populatedToday.dayPickerTop);
+  expect(emptyDayAfter.contentTop).toBe(populatedToday.contentTop);
+
+  // Complete today's only task -> all-completed summary preserves exact header height
+  await page.locator('[data-act="day"][data-day="today"]').click();
+  await page.locator('.row .check').click();
+  await expect(page.locator('.header .titles p')).toHaveText('今天已全部完成');
+  const completedToday = await measureLayout();
+  expect(completedToday.headerHeight).toBe(populatedToday.headerHeight);
+  expect(completedToday.dayPickerTop).toBe(populatedToday.dayPickerTop);
+  expect(completedToday.contentTop).toBe(populatedToday.contentTop);
+
+  // Verify stability across macOS Glass and Windows Fluent platform styles as well
+  for (const style of ['macos-glass', 'windows-fluent']) {
+    await page.evaluate((s) => { document.documentElement.dataset.platformStyle = s; }, style);
+    const onToday = await measureLayout();
+    await page.locator('[data-act="day"][data-day="tomorrow"]').click();
+    const onTomorrow = await measureLayout();
+    expect(onTomorrow.headerHeight).toBe(onToday.headerHeight);
+    expect(onTomorrow.dayPickerTop).toBe(onToday.dayPickerTop);
+    expect(onTomorrow.contentTop).toBe(onToday.contentTop);
+    await page.locator('[data-act="day"][data-day="today"]').click();
+  }
 });
 
 test('Phase 3: Settings title, no emoji tips wall, direct category creation, and clean recurring actions', async ({ page }) => {

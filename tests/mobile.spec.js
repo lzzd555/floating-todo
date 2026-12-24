@@ -164,3 +164,64 @@ test('iOS keyboard lifts only the main composer without pushing up the rest of t
     return Math.round(box.y);
   }).toBe(Math.round(beforeComposer.y));
 });
+
+test('header height and content top stay fixed (0px delta) when switching between populated and empty days on mobile', async ({ page }) => {
+  await page.goto('/');
+
+  const measureLayout = () =>
+    page.evaluate(() => {
+      const header = document.querySelector('.header')?.getBoundingClientRect();
+      const dayPicker = document.querySelector('.day-picker')?.getBoundingClientRect();
+      const content = document.querySelector('.list, .empty')?.getBoundingClientRect();
+      return {
+        headerHeight: header?.height ?? 0,
+        dayPickerTop: dayPicker?.top ?? 0,
+        contentTop: content?.top ?? 0,
+      };
+    });
+
+  await expect(page.locator('.header .titles p')).toHaveText('今天暂无待办');
+  const emptyToday = await measureLayout();
+
+  await page.locator('#main-input').fill('移动端待办项');
+  await page.locator('#main-input').press('Enter');
+  await expect(page.locator('.header .titles p')).toHaveText('今天 1 项');
+  const populatedToday = await measureLayout();
+
+  expect(populatedToday.headerHeight).toBe(emptyToday.headerHeight);
+  expect(populatedToday.dayPickerTop).toBe(emptyToday.dayPickerTop);
+  expect(populatedToday.contentTop).toBe(emptyToday.contentTop);
+
+  // Switch to empty tomorrow & dayAfterTomorrow on iOS HIG
+  await page.locator('[data-act="day"][data-day="tomorrow"]').click();
+  await expect(page.locator('.header .titles p')).toHaveText('明天暂无待办');
+  const emptyTomorrow = await measureLayout();
+  expect(emptyTomorrow.headerHeight).toBe(populatedToday.headerHeight);
+  expect(emptyTomorrow.dayPickerTop).toBe(populatedToday.dayPickerTop);
+  expect(emptyTomorrow.contentTop).toBe(populatedToday.contentTop);
+
+  await page.locator('[data-act="day"][data-day="dayAfterTomorrow"]').click();
+  await expect(page.locator('.header .titles p')).toHaveText('后天暂无待办');
+  const emptyDayAfter = await measureLayout();
+  expect(emptyDayAfter.headerHeight).toBe(populatedToday.headerHeight);
+  expect(emptyDayAfter.dayPickerTop).toBe(populatedToday.dayPickerTop);
+  expect(emptyDayAfter.contentTop).toBe(populatedToday.contentTop);
+
+  // Complete today's task -> all-completed summary keeps exact layout
+  await page.locator('[data-act="day"][data-day="today"]').click();
+  await page.locator('.row .check').click();
+  await expect(page.locator('.header .titles p')).toHaveText('今天已全部完成');
+  const completedToday = await measureLayout();
+  expect(completedToday.headerHeight).toBe(populatedToday.headerHeight);
+  expect(completedToday.dayPickerTop).toBe(populatedToday.dayPickerTop);
+  expect(completedToday.contentTop).toBe(populatedToday.contentTop);
+
+  // Also verify Android Material 3 style
+  await page.evaluate(() => { document.documentElement.dataset.platformStyle = 'android-material'; });
+  const androidPopulated = await measureLayout();
+  await page.locator('[data-act="day"][data-day="tomorrow"]').click();
+  const androidEmpty = await measureLayout();
+  expect(androidEmpty.headerHeight).toBe(androidPopulated.headerHeight);
+  expect(androidEmpty.dayPickerTop).toBe(androidPopulated.dayPickerTop);
+  expect(androidEmpty.contentTop).toBe(androidPopulated.contentTop);
+});
