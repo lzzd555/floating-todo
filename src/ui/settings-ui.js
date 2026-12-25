@@ -2,12 +2,29 @@
 import { ICONS, esc, hexToRgb, rgbToHex } from '../shared.js';
 import { openModal, renderSwitch, setSwitchState } from './modal.js';
 import { normalizeOpacity } from '../domain/task-actions.js';
+import { DEFAULT_THEME_ID, THEMES, resolveTheme } from '../domain/themes.js';
 import { createPlatformProfile } from '../platform/platform-profile.js';
 
 let openSettingsModal = null;
 
 function switchHtml({ key, label, on, id = '' }) {
   return renderSwitch({ attr: `data-s="${esc(key)}"`, label, on, id });
+}
+
+/* Rows that the active preset overrides are hidden while it is active. */
+function syncThemeRows(overlay, preset) {
+  const appearanceRow = overlay.querySelector('[data-appearance-row]');
+  const bgRow = overlay.querySelector('[data-bg-row]');
+  if (appearanceRow) appearanceRow.hidden = preset.appearance !== null;
+  if (bgRow) bgRow.hidden = !preset.customBg;
+}
+
+/* Opacity is remembered per theme so switching themes never overwrites another theme's value. */
+function setOpacity(getState, value) {
+  const settings = getState().settings;
+  const id = resolveTheme(settings.themeId).id;
+  if (id === DEFAULT_THEME_ID) settings.opacity = value;
+  else (settings.themeOpacity ??= {})[id] = value;
 }
 
 export function syncOpenSettingsSwitches(settings) {
@@ -48,6 +65,7 @@ export function openSettings({
   updateChecker,
   resolvedSurfaceStyle,
   shouldShowShadowToggle,
+  getOpacity = null,
   save,
   saveLocal = save,
   applyWindowChrome,
@@ -59,7 +77,7 @@ export function openSettings({
 }) {
   const reopen = () => openSettings({
     getState, platform, platformProfile, bridge, syncStore, classificationUI, showToast, updateChecker,
-    resolvedSurfaceStyle, shouldShowShadowToggle, save, saveLocal, applyWindowChrome, render,
+    resolvedSurfaceStyle, shouldShowShadowToggle, getOpacity, save, saveLocal, applyWindowChrome, render,
     openLanSettings, openSyncSettings, confirmImport, onImportComplete,
   });
 
@@ -69,7 +87,8 @@ export function openSettings({
   const showShadowToggle = typeof shouldShowShadowToggle === 'function'
     ? shouldShowShadowToggle()
     : (caps.windowControls && resolvedSurfaceStyle() === 'flat');
-  const opacity = normalizeOpacity(s.opacity);
+  const preset = resolveTheme(s.themeId);
+  const opacity = normalizeOpacity(getOpacity ? getOpacity() : s.opacity);
   const bgHex = s.customBg ? rgbToHex(s.customBg) : '#dceaff';
   const shadowOn = s.shadowEnabled !== false;
   const remindersOn = s.remindersEnabled !== false;
@@ -90,12 +109,18 @@ export function openSettings({
       <div>
         <div class="settings-field-label">主题</div>
         <div class="seg-control">
+          ${THEMES.map((item) => `<button type="button" class="${item.id === preset.id ? 'on' : ''}" data-theme-id="${item.id}">${esc(item.name)}</button>`).join('')}
+        </div>
+      </div>
+      <div data-appearance-row${preset.appearance === null ? '' : ' hidden'}>
+        <div class="settings-field-label">明暗模式</div>
+        <div class="seg-control">
           <button type="button" class="${s.appearance === 'system' ? 'on' : ''}" data-ap="system">跟随系统</button>
           <button type="button" class="${s.appearance === 'light' ? 'on' : ''}" data-ap="light">浅色</button>
           <button type="button" class="${s.appearance === 'dark' ? 'on' : ''}" data-ap="dark">深色</button>
         </div>
       </div>
-      <div class="set-row"><span>背景色</span>
+      <div class="set-row" data-bg-row${preset.customBg ? '' : ' hidden'}><span>背景色</span>
         <div class="set-row-actions">
           <input type="color" id="bg-color" aria-label="自定义背景色" value="${bgHex}"/>
           <button type="button" class="link-btn ${s.customBg ? '' : 'muted'}" data-s="resetBg">恢复默认</button>
@@ -187,6 +212,21 @@ export function openSettings({
 
   overlay.addEventListener('click', (e) => {
     const target = e.target instanceof Element ? e.target : null;
+    const themeBtn = /** @type {HTMLElement | null} */ (target?.closest('button[data-theme-id]'));
+    if (themeBtn && overlay.contains(themeBtn)) {
+      const next = resolveTheme(themeBtn.dataset.themeId);
+      getState().settings.themeId = next.id;
+      overlay.querySelectorAll('button[data-theme-id]').forEach((b) => { b.classList.toggle('on', b === themeBtn); });
+      syncThemeRows(overlay, next);
+      // Each theme remembers its own opacity, so the slider jumps with the theme switch.
+      const value = normalizeOpacity(getOpacity ? getOpacity() : getState().settings.opacity);
+      if (opRange) opRange.value = String(value);
+      const opacityLabel = overlay.querySelector('[data-opacity-label]');
+      if (opacityLabel) opacityLabel.textContent = `${Math.round(value * 100)}%`;
+      saveLocal();
+      applyWindowChrome();
+      return;
+    }
     const sw = /** @type {HTMLElement | null} */ (target?.closest('[data-s]'));
     if (sw) {
       const key = sw.dataset.s;
@@ -277,10 +317,10 @@ export function openSettings({
 
   const opRange = /** @type {HTMLInputElement | null} */ (overlay.querySelector('#op-range'));
   opRange?.addEventListener('input', (e) => {
-    const state = getState();
-    state.settings.opacity = normalizeOpacity(/** @type {HTMLInputElement} */ (e.target).value);
+    const value = normalizeOpacity(/** @type {HTMLInputElement} */ (e.target).value);
+    setOpacity(getState, value);
     const labelEl = overlay.querySelector('[data-opacity-label]');
-    if (labelEl) labelEl.textContent = `${Math.round(state.settings.opacity * 100)}%`;
+    if (labelEl) labelEl.textContent = `${Math.round(value * 100)}%`;
     applyWindowChrome();
     scheduleLocalSave();
   });
