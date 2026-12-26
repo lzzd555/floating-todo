@@ -53,6 +53,7 @@ const settings = async (page) => {
 };
 const storedSettings = (page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key)).local.settings, CACHE_KEY);
 const cssOpacity = (page) => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--opacity').trim());
+const cssToken = (page, name) => page.evaluate((token) => getComputedStyle(document.documentElement).getPropertyValue(token).trim(), name);
 
 test('an unknown theme id falls back to the default theme with every appearance row available', async ({ page }) => {
   await boot(page, { themeId: 'removed-in-a-later-version' });
@@ -74,6 +75,8 @@ test('cyberpunk-hologram forces dark, starts at its own opacity and hides the ro
   await expect(root).toHaveAttribute('data-theme-pack', HOLO);
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await expect(root).toHaveAttribute('data-resolved-theme', 'dark');
+  // On the desktop the panel is a 30% field, so plates stay dark to keep text readable.
+  expect(await cssToken(page, '--holo-plate')).toBe('4, 10, 24');
   await expect(Number(await cssOpacity(page))).toBeCloseTo(preset.opacity, 2);
 
   await settings(page);
@@ -117,6 +120,23 @@ test('the opacity slider remembers its value per theme instead of overwriting th
   await expect(page.locator('#op-range')).toHaveValue('0.5');
   expect(Number(await cssOpacity(page))).toBeCloseTo(0.5, 2);
 });
+
+for (const corrupt of ['not-a-map', []]) {
+  test(`a corrupt themeOpacity value (${JSON.stringify(corrupt)}) is replaced by the slider and the value survives a reload`, async ({ page }) => {
+    await boot(page, { themeId: HOLO, themeOpacity: corrupt }, { mac: true });
+    await settings(page);
+    await page.locator('#op-range').fill('0.5');
+    await page.locator('#op-range').dispatchEvent('input');
+    await expect(page.locator('[data-opacity-label]')).toHaveText('50%');
+    // A string throws on write and an array drops the key on save, so the value has to land on a fresh object.
+    await expect.poll(() => storedSettings(page)).toMatchObject({ themeOpacity: { [HOLO]: 0.5 } });
+
+    await page.reload();
+    await expect(page.locator('.row')).toBeVisible();
+    await settings(page);
+    await expect(page.locator('#op-range')).toHaveValue('0.5');
+  });
+}
 
 test('backup export carries the theme id in settings', async ({ page }) => {
   await boot(page, { themeId: HOLO }, { mac: true });
@@ -199,4 +219,22 @@ test('the hologram sweep lights up the scanlines it passes, and reduced motion d
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.locator('.mini-bar').evaluate((el) => getComputedStyle(el, '::after').display)).resolves.toBe('none');
+});
+
+test.describe('on a phone', () => {
+  test.use({
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+
+  test('the hologram theme lifts its plates, because the mobile panel is opaque and rows have no outline', async ({ page }) => {
+    await boot(page, { themeId: HOLO });
+    await expect(page.locator('html')).toHaveAttribute('data-platform-style', 'ios-hig');
+    expect(await cssToken(page, '--opacity')).toBe('1');
+    // Android rows have a transparent border and iOS groups have no separator, so a plate darker than the
+    // panel would be invisible there: phones use a lighter one than the desktop's 4, 10, 24.
+    expect(await cssToken(page, '--holo-plate')).toBe('22, 36, 64');
+    expect(await cssToken(page, '--row-bg-alpha')).toBe('0.72');
+  });
 });

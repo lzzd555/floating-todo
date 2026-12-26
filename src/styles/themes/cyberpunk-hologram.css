@@ -148,6 +148,18 @@ html[data-theme-pack="cyberpunk-hologram"][data-theme][data-resolved-theme]:not(
   --panel-radius: 16px;
 }
 
+/* Phones keep the panel opaque, so the dark plates that make text readable on the desktop's 30% field
+   vanish there: Android rows have no border and iOS groups have no separators. Lift the plate instead, so
+   every container reads as a lighter tonal surface over the panel. */
+html[data-theme-pack="cyberpunk-hologram"][data-theme][data-resolved-theme].platform-mobile {
+  --holo-plate: 22, 36, 64;
+  --row-bg-alpha: 0.72;
+  --row-hover-alpha: 0.84;
+  --control-alpha: 0.6;
+  --control-hover-alpha: 0.75;
+  --segment-alpha: 0.6;
+}
+
 /* Legibility on a very transparent fill: every glyph carries a dark halo (sheets sit outside .panel) */
 html[data-theme-pack="cyberpunk-hologram"][data-theme][data-resolved-theme] .panel {
   text-shadow:

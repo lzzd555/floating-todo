@@ -24,7 +24,13 @@ function setOpacity(getState, value) {
   const settings = getState().settings;
   const id = resolveTheme(settings.themeId).id;
   if (id === DEFAULT_THEME_ID) settings.opacity = value;
-  else (settings.themeOpacity ??= {})[id] = value;
+  else {
+    // Only a plain object can hold the values: writing to a primitive throws, and an array drops string
+    // keys when serialized. Anything else found in storage is replaced.
+    const stored = settings.themeOpacity;
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) settings.themeOpacity = {};
+    settings.themeOpacity[id] = value;
+  }
 }
 
 export function syncOpenSettingsSwitches(settings) {
